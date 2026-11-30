@@ -11,7 +11,16 @@ import {
   Hash,
 } from 'lucide-react'
 
-export type ComprasReportFilterKey = 'periodo' | 'tipo' | 'sku_codigo' | 'situacao' | 'status'
+export type ComprasReportFilterKey =
+  | 'periodo'
+  | 'tipo'
+  | 'sku_codigo'
+  | 'situacao'
+  | 'status'
+  | 'fornecedor'
+  | 'pedido'
+  | 'caixa'
+  | 'tipo_divergencia'
 
 export type ComprasReportDef = {
   slug: string
@@ -19,7 +28,8 @@ export type ComprasReportDef = {
   description: string
   icon: LucideIcon
   filters: ComprasReportFilterKey[]
-  columns: Array<{ key: string; label: string; format?: 'money' | 'number' }>
+  columns: Array<{ key: string; label: string; format?: 'money' | 'number' | 'qtd' }>
+  atlasOnly?: boolean
 }
 
 export const COMPRAS_REPORTS: ComprasReportDef[] = [
@@ -79,6 +89,31 @@ export const COMPRAS_REPORTS: ComprasReportDef[] = [
       { key: 'item', label: 'Item' },
       { key: 'qtd_pedido', label: 'Qtd pedido', format: 'number' },
       { key: 'divergencia', label: 'Diferença', format: 'number' },
+    ],
+  },
+  {
+    slug: 'divergencias-caixa',
+    title: 'Divergências por caixa',
+    description: 'Divergências do fechamento efetivado da conferência por caixa',
+    icon: GitCompare,
+    atlasOnly: true,
+    filters: ['periodo', 'fornecedor', 'pedido', 'caixa', 'sku_codigo', 'tipo_divergencia'],
+    columns: [
+      { key: 'pedido', label: 'Pedido' },
+      { key: 'fornecedor', label: 'Fornecedor' },
+      { key: 'caixa', label: 'Caixa' },
+      { key: 'codigo', label: 'Código' },
+      { key: 'descricao', label: 'Descrição' },
+      { key: 'unidade', label: 'Unidade' },
+      { key: 'qtd_prevista', label: 'Qtd prevista', format: 'qtd' },
+      { key: 'qtd_fisica', label: 'Qtd física', format: 'number' },
+      { key: 'qtd_recebida', label: 'Qtd recebida', format: 'number' },
+      { key: 'qtd_divergente', label: 'Qtd divergente', format: 'number' },
+      { key: 'tipo', label: 'Tipo' },
+      { key: 'operador', label: 'Operador' },
+      { key: 'aprovador', label: 'Aprovação' },
+      { key: 'data_fechamento', label: 'Fechamento' },
+      { key: 'observacao', label: 'Observações' },
     ],
   },
   {
@@ -167,6 +202,8 @@ export const COMPRAS_RESUMO_LABEL: Record<string, string> = {
   aprovados: 'Aprovados',
   recusados: 'Recusados',
   faltas: 'Faltas',
-  sobras: 'Sobras',
+  sobras: 'Sobras físicas',
+  produtos_diferentes: 'Produtos diferentes',
+  saldo_comercial: 'Não recebidas por saldo',
   total_quantidade: 'Quantidade',
 }

@@ -9,7 +9,11 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { normalizarCodigoEtiqueta } from '../../src/lib/compras/codigo-etiqueta.mjs'
-import { assertDevTarget } from './test-env-guard.mjs'
+import {
+  calcularDiscrepanciaValor,
+  dentroDaTolerancia,
+} from '../../src/lib/compras/discrepancia-valor.ts'
+import { assertTestTarget } from './test-env-guard.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '../..')
@@ -55,6 +59,13 @@ const CATALOG = {
     area: 'Compras / Fase 5 Nota',
     expectation: 'Preço diferente marca aviso; frete entra no custo da última compra. Serviço não move saldo.',
     passos: 'Nota produtiva com frete e aviso_preco; nota de serviço sem cardex.',
+  },
+  'SCR-COM-F5-02': {
+    area: 'Compras / Fase 5 Discrepância da nota',
+    expectation:
+      'Acima do percentual a nota fica suspensa e não gera pré-título. Dentro do limite, a confirmação segue.',
+    passos:
+      'Limite 5%: 20% suspende; 4% passa; zero barra qualquer diferença; linha sem preço de pedido não segura.',
   },
   'SCR-COM-F6-01': {
     area: 'Compras / Fase 6 Devolução',
@@ -135,7 +146,7 @@ function assertConfig() {
   if (!PASSWORD) missing.push('TEST_PASSWORD')
   if (!EXPECTED_TENANT) missing.push('TEST_TENANT_ID')
   if (missing.length) throw new Error(`Preflight Compras: ausente ${missing.join(', ')}`)
-  assertDevTarget()
+  assertTestTarget()
 }
 
 function assertOk(error, context) {
@@ -409,7 +420,9 @@ async function limpar(admin, empresaId, bag) {
 async function comFlags(admin, empresaId, patch, fn) {
   const { data: antes, error: lerErr } = await admin
     .from('com_config')
-    .select('recebimento_por_caixa, recebimento_importados, local_entrada_id')
+    .select(
+      'recebimento_por_caixa, recebimento_importados, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id',
+    )
     .eq('empresa_id', empresaId)
     .maybeSingle()
   assertOk(lerErr, 'ler com_config')
@@ -432,6 +445,8 @@ async function comFlags(admin, empresaId, patch, fn) {
           recebimento_por_caixa: antes.recebimento_por_caixa,
           recebimento_importados: antes.recebimento_importados,
           local_entrada_id: antes.local_entrada_id,
+          discrepancia_valor_pct: antes.discrepancia_valor_pct,
+          discrepancia_grupo_id: antes.discrepancia_grupo_id,
         })
         .eq('empresa_id', empresaId)
     }
@@ -877,6 +892,105 @@ async function scrF5(client, admin, me) {
       await limpar(admin, me.empresa_id, bag)
     }
   })
+}
+
+async function scrF5Discrepancia(client, admin, me) {
+  const bag = { pessoaIds: [], skuIds: [], pedidoIds: [] }
+  const { data: grupo } = await admin
+    .from('grupos_acesso')
+    .select('id')
+    .eq('empresa_id', me.empresa_id)
+    .limit(1)
+    .maybeSingle()
+  await comFlags(
+    admin,
+    me.empresa_id,
+    { discrepancia_valor_pct: 5, discrepancia_grupo_id: grupo?.id || null },
+    async () => {
+      try {
+        const fora = calcularDiscrepanciaValor([
+          { quantidade: 2, preco_unitario: 12, preco_pedido: 10 },
+        ])
+        if (fora.percentual !== 20 || dentroDaTolerancia(fora, 5)) {
+          throw new Error('20% acima do pedido passou de um limite de 5%')
+        }
+        const dentro = calcularDiscrepanciaValor([
+          { quantidade: 2, preco_unitario: 10.4, preco_pedido: 10 },
+        ])
+        if (dentro.percentual !== 4 || !dentroDaTolerancia(dentro, 5)) {
+          throw new Error('4% foi barrado num limite de 5%')
+        }
+        const rigor = calcularDiscrepanciaValor([
+          { quantidade: 1, preco_unitario: 10.01, preco_pedido: 10 },
+        ])
+        if (dentroDaTolerancia(rigor, 0)) throw new Error('limite zero deixou passar diferença')
+        const semPreco = calcularDiscrepanciaValor([
+          { quantidade: 1, preco_unitario: 10, preco_pedido: null },
+        ])
+        if (!dentroDaTolerancia(semPreco, 0)) {
+          throw new Error('linha sem preço de pedido segurou a nota')
+        }
+
+        const sku = await criarSku(client, me)
+        bag.skuIds.push(sku.id)
+        const pessoa = await criarFornecedor(client, me, 'Discrepância')
+        bag.pessoaIds.push(pessoa.id)
+        const pedido = await criarPedido(client, admin, me, pessoa, sku, { quantidade: 2, preco: 10 })
+        bag.pedidoIds.push(pedido.pedido.id)
+        const numero = `NF-${sku.codigo}`
+        const { data: nota, error: notaErr } = await client
+          .from('com_notas')
+          .insert({
+            empresa_id: me.empresa_id,
+            pedido_id: pedido.pedido.id,
+            fornecedor_id: pessoa.id,
+            numero,
+            serie: '1',
+            data_emissao: hojeSp(),
+            valor_total: fora.valorNota,
+            valor_pedido: fora.valorPedido,
+            discrepancia_pct: fora.percentual,
+            suspensa_em: new Date().toISOString(),
+            status: 'suspensa',
+            origem: 'manual',
+            observacao: marker,
+            criador_usuario_id: me.id,
+          })
+          .select('id, status, discrepancia_pct, valor_pedido')
+          .single()
+        assertOk(notaErr, 'gravar nota suspensa')
+        if (nota.status !== 'suspensa' || Number(nota.discrepancia_pct) !== 20) {
+          throw new Error('a nota não ficou suspensa com 20%')
+        }
+        if (Number(nota.valor_pedido) !== 20) throw new Error('valor do pedido da suspensão não foi 20')
+        const { error: linhaErr } = await client.from('com_nota_itens').insert({
+          empresa_id: me.empresa_id,
+          nota_id: nota.id,
+          pedido_item_id: pedido.item.id,
+          sku_id: sku.id,
+          descricao: sku.codigo,
+          quantidade: 2,
+          preco_unitario: 12,
+          preco_pedido: 10,
+          aviso_preco: true,
+        })
+        assertOk(linhaErr, 'item da nota suspensa')
+        const { error: preErr } = await client.rpc('com_gravar_pre_titulo', { p_nota_id: nota.id })
+        if (!preErr || !/confirmada/i.test(preErr.message)) {
+          throw new Error('nota suspensa gerou pré-título')
+        }
+        const { count, error: movErr } = await admin
+          .from('est_movimentos')
+          .select('*', { count: 'exact', head: true })
+          .eq('empresa_id', me.empresa_id)
+          .eq('documento', `${numero}/1`)
+        assertOk(movErr, 'cardex da nota suspensa')
+        if (count) throw new Error('nota suspensa gerou movimento de estoque')
+      } finally {
+        await limpar(admin, me.empresa_id, bag)
+      }
+    },
+  )
 }
 
 async function scrF6(client, admin, me) {
@@ -1373,6 +1487,7 @@ async function main() {
     await runCase('SCR-COM-F3-01', () => scrF3(client, admin, me))
     await runCase('SCR-COM-F4-01', () => scrF4(client, admin, me))
     await runCase('SCR-COM-F5-01', () => scrF5(client, admin, me))
+    await runCase('SCR-COM-F5-02', () => scrF5Discrepancia(client, admin, me))
     await runCase('SCR-COM-F6-01', () => scrF6(client, admin, me))
     await runCase('SCR-COM-F7-01', () => scrF7(client, admin, me))
     await runCase('SCR-COM-F8-01', () => scrF8(client, admin, me))

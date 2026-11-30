@@ -17,12 +17,14 @@ const inputCls =
 
 type PessoaOpt = { id: string; nome: string | null; papeis?: string[] | null }
 type FamiliaOpt = { id: string; codigo: string; nome: string }
+type LocalOpt = { id: string; codigo: string; nome: string }
 
 type Props = {
   mode: 'create' | 'edit'
   sku?: SkuRecord | null
   pessoas: PessoaOpt[]
   familias?: FamiliaOpt[]
+  locais?: LocalOpt[]
   /** UMs já usadas na empresa (sugestões internas). */
   knownUnits?: string[]
   action: (formData: FormData) => Promise<{ error?: string } | void>
@@ -78,6 +80,7 @@ export default function SkuForm({
   sku,
   pessoas,
   familias = [],
+  locais = [],
   knownUnits = [],
   action,
   cancelHref,
@@ -140,7 +143,7 @@ export default function SkuForm({
             Seções
           </p>
           <nav
-            className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5"
+            className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6"
             role="tablist"
             aria-label="Seções do SKU"
           >
@@ -465,6 +468,26 @@ export default function SkuForm({
                   </select>
                 </Field>
               </div>
+            </div>
+
+            <div className={section === 'armazenagem' ? 'space-y-5' : 'hidden'} role="tabpanel">
+              <Field label="Local padrão">
+                <select
+                  name="local_padrao_id"
+                  defaultValue={v('local_padrao_id')}
+                  className={`${inputCls} appearance-none`}
+                >
+                  <option value="">Sem local padrão</option>
+                  {locais.map((local) => (
+                    <option key={local.id} value={local.id}>
+                      {local.codigo} — {local.nome}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <p className="text-xs text-gray-500">
+                Sugestão operacional. O mesmo SKU pode ter saldo em outros locais. Trocar este campo não movimenta estoque.
+              </p>
             </div>
 
             <div className={section === 'fiscal' ? 'space-y-4' : 'hidden'} role="tabpanel">

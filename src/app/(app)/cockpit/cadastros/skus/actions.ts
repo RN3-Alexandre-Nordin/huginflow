@@ -9,6 +9,22 @@ import { skuPayloadFromForm } from '@/lib/skus/constants'
 
 const LIST_PATH = '/cockpit/cadastros/skus'
 
+async function localPadraoDaEmpresa(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  empresaId: string,
+  localId: string | null,
+) {
+  if (!localId) return null
+  const { data } = await supabase
+    .from('cad_locais_estoque')
+    .select('id')
+    .eq('id', localId)
+    .eq('empresa_id', empresaId)
+    .maybeSingle()
+  if (!data) return 'O local padrão não pertence a esta empresa.'
+  return null
+}
+
 async function resolveEmpresaId(
   me: Awaited<ReturnType<typeof getMyProfile>>,
   formData?: FormData,
@@ -36,6 +52,8 @@ export async function createSku(formData: FormData) {
   if (!empresaId) return { error: 'Empresa não identificada.' }
 
   const supabase = await createClient()
+  const localInvalido = await localPadraoDaEmpresa(supabase, empresaId, payload.local_padrao_id)
+  if (localInvalido) return { error: localInvalido }
   const { data: criado, error } = await supabase
     .from('cad_skus')
     .insert([{ ...payload, empresa_id: empresaId, updated_at: new Date().toISOString() }])
@@ -81,6 +99,8 @@ export async function updateSku(id: string, formData: FormData) {
   const supabase = await createClient()
   const empresaId = await resolveEmpresaId(me, formData)
   if (!empresaId) return { error: 'Empresa não identificada.' }
+  const localInvalido = await localPadraoDaEmpresa(supabase, empresaId, payload.local_padrao_id)
+  if (localInvalido) return { error: localInvalido }
 
   if (payload.controla_serie) {
     const { count } = await supabase

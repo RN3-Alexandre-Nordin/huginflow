@@ -13,6 +13,7 @@ import { empresaHasAddon } from '@/lib/addons/entitlements'
 import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import PedidosFiltros from './PedidosFiltros'
+import PesquisarCaixa from './PesquisarCaixa'
 
 export const metadata = { title: 'Pedidos de compra | HuginFlow' }
 
@@ -175,22 +176,25 @@ export default async function PedidosPage({
             Edite ou cancele antes do recebimento. A conferência começa após a aprovação.
           </p>
         </div>
-        {podeImportar ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/cockpit/compras/pedidos/novo"
-              className="rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white"
-            >
-              Novo pedido
-            </Link>
-            <Link
-              href="/cockpit/compras/pedidos/import"
-              className="rounded-xl border border-[#ffffff14] px-4 py-2 text-sm font-semibold text-gray-300"
-            >
-              Importar planilha
-            </Link>
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <PesquisarCaixa />
+          {podeImportar ? (
+            <>
+              <Link
+                href="/cockpit/compras/pedidos/novo"
+                className="rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white"
+              >
+                Novo pedido
+              </Link>
+              <Link
+                href="/cockpit/compras/pedidos/import"
+                className="rounded-xl border border-[#ffffff14] px-4 py-2 text-sm font-semibold text-gray-300"
+              >
+                Importar planilha
+              </Link>
+            </>
+          ) : null}
+        </div>
       </div>
       <PedidosFiltros
         fornecedores={fornecedores || []}

@@ -3,8 +3,9 @@ import { formatBRL } from '@/lib/finance/format'
 /** Formata célula de relatório (money → R$ …). */
 export function formatReportCell(
   value: unknown,
-  format?: 'money' | 'number'
+  format?: 'money' | 'number' | 'qtd'
 ): string {
+  if (format === 'qtd' && (value == null || value === '')) return 'Desconhecida'
   if (value == null || value === '') return ''
   if (format === 'money') {
     const n = Number(value)
