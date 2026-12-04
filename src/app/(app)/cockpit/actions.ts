@@ -8,6 +8,48 @@ import { hasPermission } from '@/utils/permissions'
 import { getFullPermissionsJSON } from '@/constants/permissions'
 import { EvolutionApiService } from '@/lib/omnichannel/services/EvolutionApiService'
 import { getMyProfile as getMyProfileCached } from '@/lib/auth/getMyProfile'
+import { canManageEmpresaLogo, EMPRESA_LOGO_MAX_BYTES, inspectLogoFile } from '@/lib/empresas/logo'
+import { applyEmpresaLogoFromForm, getEmpresaLogoSignedUrl } from '@/lib/empresas/logo-server'
+
+function bytesFromBase64(encoded: string): { bytes: Uint8Array | null; error: string | null } {
+  const trimmed = encoded.trim()
+  if (!trimmed) return { bytes: null, error: null }
+  const maxEncoded = Math.ceil(EMPRESA_LOGO_MAX_BYTES / 3) * 4
+  if (trimmed.length > maxEncoded) {
+    return { bytes: null, error: 'O logotipo deve ter no máximo 2 MB.' }
+  }
+  const decoded = Buffer.from(trimmed, 'base64')
+  if (decoded.byteLength === 0 || decoded.toString('base64').replace(/=+$/, '') !== trimmed.replace(/=+$/, '')) {
+    return { bytes: null, error: 'Não foi possível ler a imagem selecionada.' }
+  }
+  return { bytes: new Uint8Array(decoded), error: null }
+}
+
+async function logoBytesFromForm(formData: FormData): Promise<{ bytes: Uint8Array | null; error: string | null }> {
+  const encoded = formData.get('logo_base64')
+  if (typeof encoded === 'string' && encoded.trim()) {
+    const decoded = bytesFromBase64(encoded)
+    if (decoded.error || !decoded.bytes) return decoded
+    const inspected = inspectLogoFile(decoded.bytes)
+    if (!inspected.ok) return { bytes: null, error: inspected.error }
+    return { bytes: decoded.bytes, error: null }
+  }
+
+  const file = formData.get('logo')
+  if (file == null || file === '') return { bytes: null, error: null }
+  if (!(file instanceof Blob) || file.size === 0) {
+    return { bytes: null, error: 'Não foi possível ler a imagem selecionada.' }
+  }
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer())
+  } catch {
+    return { bytes: null, error: 'Não foi possível ler a imagem selecionada.' }
+  }
+  const inspected = inspectLogoFile(bytes)
+  if (!inspected.ok) return { bytes: null, error: inspected.error }
+  return { bytes, error: null }
+}
 
 export async function createEmpresa(formData: FormData) {
   const me = await getMyProfile()
@@ -16,6 +58,9 @@ export async function createEmpresa(formData: FormData) {
   if (me?.role_global !== 'superadmin' && !hasPermission(me, 'empresas', 'create')) {
     return { error: 'Acesso negado. Apenas superusuários ou usuários autorizados podem criar empresas.' }
   }
+
+  const logoUpload = await logoBytesFromForm(formData)
+  if (logoUpload.error) return { error: logoUpload.error }
 
   const supabaseAdmin = createAdminClient()
   const { data: created, error } = await supabaseAdmin
@@ -65,7 +110,16 @@ export async function createEmpresa(formData: FormData) {
     return { error: 'Empresa criada, mas falhou o seed de addons. Contate o suporte RN3.' }
   }
 
+  const logo = await applyEmpresaLogoFromForm(created.id, formData, {
+    justCreated: true,
+    bytes: logoUpload.bytes,
+  })
   revalidatePath('/cockpit/empresas')
+  if (logo.error) {
+    revalidatePath(`/cockpit/empresas/${created.id}/editar`)
+    redirect(`/cockpit/empresas/${created.id}/editar?logoErro=1`)
+  }
+
   redirect('/cockpit/empresas')
 }
 
@@ -73,6 +127,14 @@ export async function updateEmpresa(empresaId: string, formData: FormData) {
   const me = await getMyProfile()
   if (!hasPermission(me, 'empresas', 'edit')) {
     return { error: 'Sem permissão para editar empresas.' }
+  }
+
+  const logoUpload = await logoBytesFromForm(formData)
+  if (logoUpload.error) return { error: logoUpload.error }
+
+  const logoRemove = formData.get('logo_remove') === '1'
+  if ((logoUpload.bytes || logoRemove) && !canManageEmpresaLogo(me ?? {}, empresaId, true)) {
+    return { error: 'Sem permissão para alterar o logotipo desta empresa.' }
   }
 
   const supabaseAdmin = createAdminClient()
@@ -129,11 +191,81 @@ export async function updateEmpresa(empresaId: string, formData: FormData) {
     }
   }
 
+  const logo = await applyEmpresaLogoFromForm(empresaId, formData, { bytes: logoUpload.bytes })
+  if (logo.error) return { error: logo.error }
+
   revalidatePath('/cockpit/empresas')
   revalidatePath(`/cockpit/empresas/${empresaId}/editar`)
   revalidatePath('/cockpit')
   revalidatePath('/cockpit/estoque')
-  redirect(`/cockpit/empresas/${empresaId}/editar`)
+  return { success: 'Alterações da empresa salvas com sucesso.' }
+}
+
+export async function saveEmpresaLogo(empresaId: string, formData: FormData) {
+  if (!empresaId || !/^[0-9a-f-]{36}$/i.test(empresaId)) {
+    return { error: 'Identificador da empresa inválido.' }
+  }
+
+  const me = await getMyProfile()
+  if (!me) return { error: 'Sessão expirada. Entre novamente para continuar.' }
+
+  const hasEdit = hasPermission(me, 'empresas', 'edit')
+  if (!canManageEmpresaLogo(me, empresaId, hasEdit)) {
+    return { error: 'Sem permissão para alterar o logotipo desta empresa.' }
+  }
+
+  let logoUpload: { bytes: Uint8Array | null; error: string | null }
+  try {
+    logoUpload = await logoBytesFromForm(formData)
+  } catch {
+    return { error: 'Não foi possível ler a imagem selecionada.' }
+  }
+  if (logoUpload.error) return { error: logoUpload.error }
+
+  const remove = formData.get('logo_remove') === '1'
+  if (!logoUpload.bytes && !remove) {
+    return { error: 'Selecione uma imagem ou confirme a remoção do logotipo.' }
+  }
+
+  const admin = createAdminClient()
+  const { data: current, error: readError } = await admin
+    .from('empresas')
+    .select('id, logo_path')
+    .eq('id', empresaId)
+    .maybeSingle()
+  if (readError || !current) return { error: 'Empresa não encontrada.' }
+
+  const previousPath = current.logo_path ?? null
+  const logo = await applyEmpresaLogoFromForm(empresaId, formData, { bytes: logoUpload.bytes })
+  if (logo.error) return { error: logo.error }
+  if (remove ? logo.logoPath !== null : !logo.logoPath) {
+    return { error: 'O logotipo não foi confirmado no cadastro da empresa.' }
+  }
+
+  const { data: confirmed, error: confirmError } = await admin
+    .from('empresas')
+    .select('logo_path')
+    .eq('id', empresaId)
+    .maybeSingle()
+  if (confirmError || !confirmed || (confirmed.logo_path ?? null) !== logo.logoPath) {
+    return { error: 'O logotipo não foi confirmado no cadastro da empresa.' }
+  }
+
+  revalidatePath('/cockpit/empresas')
+  revalidatePath(`/cockpit/empresas/${empresaId}/editar`)
+
+  const logoUrl = logo.logoPath ? await getEmpresaLogoSignedUrl(empresaId, logo.logoPath) : null
+  const success = remove
+    ? 'Logotipo removido com sucesso.'
+    : previousPath
+      ? 'Logotipo substituído com sucesso.'
+      : 'Logotipo salvo com sucesso.'
+  const previewWarning = logo.logoPath && !logoUrl
+    ? 'Logotipo gravado, mas a pré-visualização não pôde ser gerada.'
+    : null
+  const warning = [logo.warning, previewWarning].filter(Boolean).join(' ') || null
+
+  return { success, logoUrl, persisted: true, warning }
 }
 
 export async function updateEmpresaStatus(empresaId: string, ativo: boolean) {

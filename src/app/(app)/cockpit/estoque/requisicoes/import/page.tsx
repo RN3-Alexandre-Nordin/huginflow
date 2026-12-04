@@ -5,6 +5,7 @@ import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
 import { getEmpresaAddons } from '@/lib/addons/entitlements'
 import { adaptersDisponiveis } from '@/lib/estoque/requisicao-planilha/adapters/registry'
+import { resolverAdapterPadraoImportacao } from '@/lib/estoque/requisicao-planilha/adapter-preferencia'
 import { createClient } from '@/utils/supabase/server'
 import ImportRequisicaoPlanilhaForm from './ImportRequisicaoPlanilhaForm'
 
@@ -43,14 +44,16 @@ export default async function ImportarRequisicaoPlanilhaPage() {
   const adapters = adaptersDisponiveis(addons, isSuperAdmin)
 
   let planilhaAutoAtender = false
+  let adapterPadrao = resolverAdapterPadraoImportacao(null, addons)
   if (empresaId) {
     const supabase = await createClient()
     const { data: cfg } = await supabase
       .from('est_config')
-      .select('req_planilha_auto_atender')
+      .select('req_planilha_auto_atender, req_planilha_adapter')
       .eq('empresa_id', empresaId)
       .maybeSingle()
     planilhaAutoAtender = Boolean(cfg?.req_planilha_auto_atender)
+    adapterPadrao = resolverAdapterPadraoImportacao(cfg?.req_planilha_adapter, addons)
   }
 
   return (
@@ -70,6 +73,7 @@ export default async function ImportarRequisicaoPlanilhaPage() {
 
       <ImportRequisicaoPlanilhaForm
         adapters={adapters}
+        adapterPadrao={adapterPadrao}
         planilhaAutoAtender={planilhaAutoAtender}
       />
     </div>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import LotePicker, { type AlocacaoLoteFefo } from '@/components/estoque/LotePicker'
 import CampoSerie from '@/components/estoque/CampoSerie'
+import ImprimirRequisicaoButton from './ImprimirRequisicaoButton'
 import {
   atenderRequisicaoAction,
   transicionarStatusRequisicaoAction,
@@ -277,6 +278,7 @@ export default function AtendimentoPanel({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
+              <ImprimirRequisicaoButton requisicaoId={requisicaoId} status={status} />
               {status === 'rascunho' && (
                 <button
                   type="button"
