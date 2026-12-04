@@ -164,17 +164,6 @@ export async function renderPickingPdf(input: PickingPdfInput): Promise<Uint8Arr
     }
   }
 
-  if (input.avisoNaoAprovada) {
-    page.drawText('Requisição ainda não aprovada. A lista pode ser alterada.', {
-      x: MARGIN,
-      y,
-      size: 8,
-      font: bold,
-      color: BLACK,
-    })
-    y -= 14
-  }
-
   if (input.observacao?.trim()) {
     y -= 2
     page.drawText('Observação', { x: MARGIN, y, size: 8, font: bold, color: BLACK })

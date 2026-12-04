@@ -92,7 +92,7 @@ function png1x2() {
 }
 
 describe('renderização do PDF', () => {
-  it('gera várias páginas, acentos, aviso e cabeçalho repetido', async () => {
+  it('gera várias páginas, acentos e cabeçalho repetido, sem aviso de aprovação', async () => {
     const linhas = Array.from({ length: 48 }, (_, i) => ({
       ordem: i,
       skuCodigo: `SKU-${String(i + 1).padStart(3, '0')}`,
@@ -121,7 +121,7 @@ describe('renderização do PDF', () => {
     const parsed = await pdfParse(Buffer.from(bytes))
     assert.match(parsed.text, /LISTA DE SEPARA/)
     assert.match(parsed.text, /REQ-0007/)
-    assert.match(parsed.text, /não aprovada/)
+    assert.doesNotMatch(parsed.text, /não aprovada|pode ser alterada/)
     assert.match(parsed.text, /çedilha/)
     assert.match(parsed.text, /Gerado por HuginFlow/)
     assert.match(parsed.text, /Página 1 de/)
