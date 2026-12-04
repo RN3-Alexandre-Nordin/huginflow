@@ -95,7 +95,7 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
       `
       *,
       cad_skus (id, codigo, nome, unidade_estoque, controla_lote, controla_serie),
-      cad_locais_estoque (id, codigo, nome)
+      cad_locais_estoque (id, codigo, nome, temporario)
     `
     )
     .eq('requisicao_id', id)
@@ -116,6 +116,7 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
     .select('id, codigo, nome, eh_principal')
     .eq('empresa_id', empresaId)
     .eq('ativo', true)
+    .eq('temporario', false)
     .order('eh_principal', { ascending: false })
     .order('codigo')
 
@@ -151,6 +152,11 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
       controla_lote?: boolean
       controla_serie?: boolean
     } | null
+    const localVinculo = it.cad_locais_estoque as {
+      codigo?: string
+      nome?: string
+      temporario?: boolean
+    } | null
     return {
       id: it.id as string,
       sku_id: it.sku_id as string,
@@ -163,6 +169,8 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
       quantidade_pendente: Number(it.quantidade_pendente),
       status_item: String(it.status_item || 'pendente'),
       local_id: (it.local_id as string | null) || null,
+      local_codigo: localVinculo?.codigo || null,
+      local_temporario: localVinculo?.temporario === true,
       controla_lote: Boolean(sku?.controla_lote),
       controla_serie: Boolean(sku?.controla_serie),
     }

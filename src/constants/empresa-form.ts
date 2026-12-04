@@ -1,5 +1,6 @@
 export type EmpresaFormSectionId =
   | 'corporativo'
+  | 'identidade'
   | 'contato'
   | 'financeiro'
   | 'representante'
@@ -17,6 +18,11 @@ export const EMPRESA_FORM_SECTIONS: EmpresaFormSection[] = [
     id: 'corporativo',
     label: 'Corporativo',
     hint: 'Razão social, CNPJ e status do contrato',
+  },
+  {
+    id: 'identidade',
+    label: 'Identidade visual',
+    hint: 'Logotipo usado em documentos e relatórios',
   },
   {
     id: 'contato',
@@ -73,4 +79,5 @@ export interface EmpresaRecord {
   ia_silence_timeout?: number | null
   ativo: boolean
   status?: string | null
+  logo_path?: string | null
 }

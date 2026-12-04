@@ -13,16 +13,21 @@ import {
   updateEmpresa,
   deleteEmpresa,
   updateEmpresaStatus,
+  saveEmpresaLogo,
 } from "@/app/(app)/cockpit/actions"
+import { getEmpresaLogoSignedUrl } from "@/lib/empresas/logo-server"
 
 export const metadata = { title: 'Editar Empresa | HuginFlow' }
 
 export default async function EditarEmpresaPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>
+  searchParams: Promise<{ logoErro?: string }>
 }) {
   const { id } = await params
+  const query = await searchParams
   const supabase = await createClient()
   const me = await getMyProfile()
   const canEditAddons = me?.role_global === 'superadmin'
@@ -42,6 +47,7 @@ export default async function EditarEmpresaPage({
   }
 
   const addonLines = await getEmpresaAddonLines(id, admin ?? undefined)
+  const logoUrl = await getEmpresaLogoSignedUrl(id, empresa.logo_path)
 
   async function handleUpdate(formData: FormData) {
     'use server'
@@ -56,6 +62,11 @@ export default async function EditarEmpresaPage({
   async function handleToggleStatus(novoStatus: boolean) {
     'use server'
     return updateEmpresaStatus(id, novoStatus)
+  }
+
+  async function handleSaveLogo(formData: FormData) {
+    'use server'
+    return saveEmpresaLogo(id, formData)
   }
 
   return (
@@ -81,7 +92,14 @@ export default async function EditarEmpresaPage({
         addonLines={addonLines}
         canEditAddons={canEditAddons}
         cancelHref="/cockpit/empresas"
+        logoUrl={logoUrl}
+        logoWarning={
+          query.logoErro
+            ? 'A empresa foi criada, mas o logotipo não pôde ser gravado. Tente enviá-lo novamente.'
+            : null
+        }
         action={handleUpdate}
+        saveLogoAction={handleSaveLogo}
         deleteAction={handleDelete}
         toggleStatusAction={handleToggleStatus}
       />

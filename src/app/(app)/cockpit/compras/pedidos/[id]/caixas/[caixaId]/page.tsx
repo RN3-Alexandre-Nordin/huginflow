@@ -120,6 +120,13 @@ export default async function LerCaixaPage({
       .eq('empresa_id', me!.empresa_id)
       .eq('pedido_id', caixa.pedido_id)
       .eq('caixa_id', caixa.id)
+    const { data: produtosFora } = await supabase
+      .from('com_caixa_produtos_fora')
+      .select('id, sku_id, codigo_lido, descricao_sku, unidade, quantidade')
+      .eq('empresa_id', me!.empresa_id)
+      .eq('caixa_id', caixa.id)
+      .is('retirada_em', null)
+      .order('created_at', { ascending: true })
 
     const conferido = new Map<string, number>()
     for (const leitura of leiturasCaixa || []) {
@@ -167,6 +174,14 @@ export default async function LerCaixaPage({
         itensOmitidos={itensOmitidos}
         podeConferir={podeConferir}
         fechamentoInicial={fechamentoInicial}
+        produtosFora={(produtosFora || []).map((item) => ({
+          id: item.id,
+          skuId: item.sku_id,
+          codigo: item.codigo_lido,
+          descricao: item.descricao_sku,
+          unidade: item.unidade,
+          quantidade: Number(item.quantidade),
+        }))}
       />
     )
   }

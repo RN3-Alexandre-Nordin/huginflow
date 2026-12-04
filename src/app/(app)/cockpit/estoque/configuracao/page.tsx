@@ -5,6 +5,7 @@ import EstoqueAreaNav from '@/components/estoque/EstoqueAreaNav'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
+import { ADDON_ADAPTER_ATC } from '@/lib/estoque/requisicao-planilha/types'
 import ConfigForm from './ConfigForm'
 
 export const metadata = { title: 'Configuração de Estoque | HuginFlow' }
@@ -47,6 +48,9 @@ export default async function EstoqueConfigPage() {
   // 1. Verificar se o módulo de workflow está ativo para esta empresa
   const hasWorkflowAddon = empresaId
     ? await empresaHasAddon(empresaId, 'workflow', supabase)
+    : false
+  const hasAtcAdapterAddon = empresaId
+    ? await empresaHasAddon(empresaId, ADDON_ADAPTER_ATC, supabase)
     : false
 
   // 2. Carregar configuração atual
@@ -132,6 +136,7 @@ export default async function EstoqueConfigPage() {
         stages={stages}
         usuarios={usuarios || []}
         hasWorkflowAddon={hasWorkflowAddon}
+        hasAtcAdapterAddon={hasAtcAdapterAddon}
         canManage={canManage}
       />
     </div>

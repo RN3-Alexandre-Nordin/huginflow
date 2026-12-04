@@ -103,7 +103,8 @@ describe('Integridade do atendimento de requisição', () => {
         ), false);
       $$;
       CREATE TABLE public.cad_locais_estoque (
-        id uuid PRIMARY KEY, empresa_id uuid NOT NULL, ativo boolean DEFAULT true
+        id uuid PRIMARY KEY, empresa_id uuid NOT NULL, ativo boolean DEFAULT true,
+        temporario boolean NOT NULL DEFAULT false
       );
       CREATE TABLE public.crm_cards (id uuid PRIMARY KEY, empresa_id uuid NOT NULL);
       CREATE TABLE public.est_requisicoes (
@@ -139,6 +140,7 @@ describe('Integridade do atendimento de requisição', () => {
     const root = new URL('../../../supabase/migrations/', import.meta.url)
     await psql(readFileSync(new URL('20261116195933_est_criar_requisicao.sql', root), 'utf8'))
     await psql(readFileSync(new URL('20261116200000_est_criar_requisicao_complemento.sql', root), 'utf8'))
+    await psql(readFileSync(new URL('20261201190000_est_atender_requisicao_local_temporario.sql', root), 'utf8'))
     await psql(readFileSync(new URL('20261116200100_est_requisicoes_revoke_delete.sql', root), 'utf8'))
     await psql(`
       CREATE OR REPLACE FUNCTION public.est_registrar_movimento_atomico(
@@ -422,5 +424,42 @@ describe('Integridade do atendimento de requisição', () => {
       /MOVIMENTO_OBRIGATORIO/
     )
     assert.equal(await psql(`SELECT quantidade_atendida::float8::text FROM public.est_requisicao_itens WHERE id = '${ITEM}'`), '0')
+  })
+
+  it('rejeita local temporário com saldo e payload direto, e local inativo', async () => {
+    const localTemp = '99999999-9999-4999-8999-999999999999'
+    await seed(4)
+    await psql(`
+      INSERT INTO public.cad_locais_estoque (id, empresa_id, ativo, temporario)
+      VALUES ('${localTemp}', '${EMP_A}', true, true);
+      INSERT INTO public.est_saldos (empresa_id, sku_id, local_id, quantidade)
+      VALUES ('${EMP_A}', '${SKU}', '${localTemp}', 50);
+    `)
+    await assert.rejects(
+      () => psql(atender(AUTH_A, REQ, [{
+        item_id: ITEM, acao: 'atender', local_id: localTemp,
+        movimentos: [{ quantidade: 4 }],
+      }])),
+      /Locais temporários não podem ser utilizados para atendimento de requisições/
+    )
+    assert.equal(await psql(`SELECT quantidade::text FROM public.est_saldos WHERE local_id = '${LOCAL}'`), '100')
+    assert.equal(await psql(`SELECT quantidade::text FROM public.est_saldos WHERE local_id = '${localTemp}'`), '50')
+    assert.equal(await psql(`SELECT count(*) FROM public.est_movimentos`), '0')
+    assert.equal(await psql(`SELECT local_id::text FROM public.est_requisicao_itens WHERE id = '${ITEM}'`), LOCAL)
+    assert.equal(await psql(`SELECT status FROM public.est_requisicoes WHERE id = '${REQ}'`), 'aprovada')
+
+    await psql(`UPDATE public.cad_locais_estoque SET ativo = false WHERE id = '${LOCAL}'`)
+    try {
+      await assert.rejects(
+        () => psql(atender(AUTH_A, REQ, [{
+          item_id: ITEM, acao: 'atender', local_id: LOCAL,
+          movimentos: [{ quantidade: 1 }],
+        }])),
+        /LOCAL_INVALIDO/
+      )
+      assert.equal(await psql(`SELECT count(*) FROM public.est_movimentos`), '0')
+    } finally {
+      await psql(`UPDATE public.cad_locais_estoque SET ativo = true WHERE id = '${LOCAL}'`)
+    }
   })
 })

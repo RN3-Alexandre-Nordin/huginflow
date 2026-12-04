@@ -27,6 +27,7 @@ export type FechamentoCaixa = {
     descricao_informada: string | null
     sku_id: string | null
     sku_codigo: string | null
+    unidade: string | null
     observacao: string | null
   }[]
 }
@@ -43,7 +44,7 @@ async function gate() {
     hasPermission(me, 'compras_conferencia', 'create') ||
     hasPermission(me, 'compras_conferencia', 'edit')
   if (!pode) return { error: 'Sem permissão para conferir recebimento.' as const, supabase: null }
-  return { error: null, supabase: await createClient() }
+  return { error: null, supabase: await createClient(), empresaId: me.empresa_id }
 }
 
 function mensagem(error: { message?: string } | null) {
@@ -77,16 +78,18 @@ export async function registrarProdutoDiferenteCaixa(input: {
   observacao: string
 }) {
   const acesso = await gate()
-  if (acesso.error || !acesso.supabase) return { error: acesso.error, fechamento: null as FechamentoCaixa | null }
+  if (acesso.error || !acesso.supabase || !acesso.empresaId) return { error: acesso.error, fechamento: null as FechamentoCaixa | null }
   const codigo = input.codigo.trim()
   let skuId: string | null = null
   if (codigo) {
     const { data: skus, error: erroSku } = await acesso.supabase
       .from('cad_skus')
       .select('id')
+      .eq('empresa_id', acesso.empresaId)
       .eq('codigo', codigo)
       .limit(2)
-    if (!erroSku && (skus || []).length === 1) skuId = skus![0].id
+    if (erroSku) return { error: 'Não foi possível validar o SKU nesta empresa.', fechamento: null }
+    if ((skus || []).length === 1) skuId = skus![0].id
   }
   const { data, error } = await acesso.supabase.rpc('com_registrar_produto_diferente_caixa', {
     p_fechamento_id: input.fechamentoId,
@@ -178,11 +181,13 @@ export type ResultadoEfetivacao = {
 
 export async function listarLocaisDestinoCaixa() {
   const acesso = await gate()
-  if (acesso.error || !acesso.supabase) return { error: acesso.error, locais: [] as { id: string; codigo: string; nome: string }[] }
+  if (acesso.error || !acesso.supabase || !acesso.empresaId) return { error: acesso.error, locais: [] as { id: string; codigo: string; nome: string }[] }
   const { data, error } = await acesso.supabase
     .from('cad_locais_estoque')
     .select('id, codigo, nome')
+    .eq('empresa_id', acesso.empresaId)
     .eq('ativo', true)
+    .eq('temporario', true)
     .order('codigo')
     .limit(200)
   if (error) return { error: mensagem(error), locais: [] }

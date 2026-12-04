@@ -154,7 +154,17 @@ export function quantidadeLeituraValida(valor) {
   if (!texto || !/^\d+(\.\d+)?$/.test(texto)) return false
   const numero = Number(texto)
   if (!(numero > 0) || !Number.isFinite(numero)) return false
+  if (numero >= 10000000000) return false
   return Math.abs(numero - Math.round(numero * 10000) / 10000) < 1e-9
+}
+
+/** Repetir o registro de uma ocorrência já retirada não a devolve à lista. */
+export function incluirOcorrenciaFora(lista, ocorrencia) {
+  const base = Array.isArray(lista) ? lista : []
+  if (!ocorrencia?.id) return base
+  const semEsta = base.filter((item) => item.id !== ocorrencia.id)
+  if (ocorrencia.retirada) return semEsta
+  return [...semEsta, ocorrencia]
 }
 
 /**
@@ -173,10 +183,19 @@ export function resumirConferenciaCaixa({ itens, leituras }) {
     skusPrevistos: skus.size,
     unidadesPrevistas: incompativeis ? null : soma(conhecidas, 'quantidade'),
     unidadesIncompativeis: incompativeis,
-    previstoParcial: conhecidas.length !== lista.length,
+    previstoParcial: conhecidas.length > 0 && conhecidas.length !== lista.length,
+    previstoDesconhecido: lista.length > 0 && conhecidas.length === 0,
     itensConferidos: lidas.length,
     unidadesConferidas: incompativeis ? null : soma(lidas, 'quantidade'),
   }
+}
+
+/** Rótulo do total previsto. Quantidade desconhecida não vira zero. */
+export function rotuloUnidadesPrevistas(resumo) {
+  if (resumo?.previstoDesconhecido) return 'Não informada'
+  if (!resumo || resumo.unidadesIncompativeis) return 'Unidades incompatíveis'
+  const total = resumo.unidadesPrevistas ?? 0
+  return `${total}${resumo.previstoParcial ? ' (parcial)' : ''}`
 }
 
 /**
@@ -231,6 +250,40 @@ export function classificarConflitoLeitura({ deparaSkuIds, oficialDeste, oficial
   if (aprender && origemInformada === 'manual') return { origem: 'manual', aprender: true }
   if (aprender) return { origem: 'ocr', aprender: true }
   return { erro: 'O código não identifica o SKU desta caixa.' }
+}
+
+/**
+ * Espelho da origem manual de com_registrar_produto_fora_caixa.
+ * Prioridade igual à identificação: de-para do fornecedor, depois código oficial.
+ * Código desconhecido exige SKU ativo cadastrado, termo correspondente e confirmação explícita.
+ * Não autoriza gravar de-para.
+ */
+export function autorizarIdentificacaoManual({
+  deparaSkuIds,
+  oficialSkuIds,
+  resolvidoAtivo = true,
+  skuId,
+  skuCadastrado = true,
+  skuAtivo = true,
+  termoConfere = false,
+  confirmacaoExplicita = false,
+}) {
+  if (!skuCadastrado) return { ok: false, motivo: 'nao_cadastrado' }
+  if (!skuAtivo) return { ok: false, motivo: 'inativo' }
+  const depara = [...new Set((deparaSkuIds || []).filter(Boolean))]
+  const oficial = [...new Set((oficialSkuIds || []).filter(Boolean))]
+  if (depara.length > 1) return { ok: false, motivo: 'ambiguo' }
+  let resolvido = null
+  if (depara.length === 1) resolvido = depara[0]
+  else if (oficial.length > 1) return { ok: false, motivo: 'ambiguo' }
+  else if (oficial.length === 1) resolvido = oficial[0]
+  if (resolvido) {
+    if (!resolvidoAtivo) return { ok: false, motivo: 'inativo' }
+    if (resolvido !== skuId) return { ok: false, motivo: 'outro_sku' }
+    return { ok: true, motivo: 'mesmo_sku' }
+  }
+  if (!confirmacaoExplicita || !termoConfere) return { ok: false, motivo: 'termo' }
+  return { ok: true, motivo: 'desconhecido' }
 }
 
 /** Pesquisa manual só na caixa. Item já integral continua selecionável para quantidade adicional. Previsto nulo não é zero. */

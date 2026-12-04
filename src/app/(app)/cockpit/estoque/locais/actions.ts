@@ -38,6 +38,7 @@ export async function createLocal(formData: FormData) {
   let ehPrincipal = formData.get('eh_principal') === 'on' || formData.get('eh_principal') === 'true'
   const departamentoId = (formData.get('departamento_id') as string) || null
   const ativo = formData.get('ativo') !== 'false'
+  const temporario = formData.get('temporario') === 'true' || formData.get('temporario') === 'on'
 
   if (!codigo) return { error: 'Informe o código do local.' }
   if (!nome) return { error: 'Informe o nome do local.' }
@@ -75,6 +76,7 @@ export async function createLocal(formData: FormData) {
       eh_principal: ehPrincipal,
       departamento_id: departamentoId || null,
       ativo,
+      temporario,
       updated_at: new Date().toISOString(),
     },
   ])
@@ -105,6 +107,7 @@ export async function updateLocal(id: string, formData: FormData) {
   let ehPrincipal = formData.get('eh_principal') === 'on' || formData.get('eh_principal') === 'true'
   const departamentoId = (formData.get('departamento_id') as string) || null
   const ativo = formData.get('ativo') !== 'false'
+  const temporario = formData.get('temporario') === 'true' || formData.get('temporario') === 'on'
 
   if (!codigo) return { error: 'Informe o código do local.' }
   if (!nome) return { error: 'Informe o nome do local.' }
@@ -135,6 +138,7 @@ export async function updateLocal(id: string, formData: FormData) {
       eh_principal: ehPrincipal,
       departamento_id: departamentoId || null,
       ativo,
+      temporario,
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)

@@ -50,7 +50,7 @@ export default async function LocaisEstoquePage(props: {
 
   let query = supabase
     .from('cad_locais_estoque')
-    .select('id, codigo, nome, tipo, eh_principal, departamento_id, ativo, created_at, departamentos(id, nome)')
+    .select('id, codigo, nome, tipo, eh_principal, departamento_id, ativo, temporario, created_at, departamentos(id, nome)')
     .order('eh_principal', { ascending: false })
     .order('codigo', { ascending: true })
 
@@ -159,6 +159,7 @@ export default async function LocaisEstoquePage(props: {
                   <th className="px-6 py-4">Código / Nome</th>
                   <th className="px-6 py-4">Tipo</th>
                   <th className="px-6 py-4">Departamento</th>
+                  <th className="px-6 py-4">Temporário</th>
                   <th className="px-6 py-4">Status</th>
                   <th className="px-6 py-4 text-right">Ações</th>
                 </tr>
@@ -205,6 +206,10 @@ export default async function LocaisEstoquePage(props: {
                         ) : (
                           <span className="text-gray-600">—</span>
                         )}
+                      </td>
+
+                      <td className="px-6 py-4 text-xs text-gray-300">
+                        {local.temporario ? 'Sim' : 'Não'}
                       </td>
 
                       <td className="px-6 py-4">

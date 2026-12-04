@@ -40,6 +40,7 @@ type ConfigData = {
   req_saldo_insuficiente_modo: string
   /** Import planilha: true = recebe + baixa; false = só recebe */
   req_planilha_auto_atender?: boolean | null
+  req_planilha_adapter?: string | null
   aprovacao_via_workflow: boolean
   aprovacao_funil_id: string | null
   aprovacao_estagio_id: string | null
@@ -63,6 +64,7 @@ type Props = {
   stages: StageOption[]
   usuarios: UsuarioOption[]
   hasWorkflowAddon?: boolean
+  hasAtcAdapterAddon?: boolean
   canManage: boolean
   empresaNome?: string
 }
@@ -91,7 +93,7 @@ const SECTIONS_CONFIG: Record<SectionId, SectionMeta> = {
   requisicoes: {
     id: 'requisicoes',
     label: 'Requisições Internas',
-    hint: 'Saldo, aprovação e aprovador',
+    hint: 'Saldo, planilha e aprovação',
     title: 'Políticas de Requisições Internas',
     description:
       'Tratamento de saldo insuficiente no atendimento e parâmetros de aprovação interna (aprovador e valor mínimo).',
@@ -124,6 +126,7 @@ export default function ConfigForm({
   stages,
   usuarios,
   hasWorkflowAddon = false,
+  hasAtcAdapterAddon = false,
   canManage,
   empresaNome,
 }: Props) {
@@ -138,6 +141,11 @@ export default function ConfigForm({
   const [reqPlanilhaAutoAtender, setReqPlanilhaAutoAtender] = useState(
     Boolean(config?.req_planilha_auto_atender)
   )
+  const adapterSalvo =
+    config?.req_planilha_adapter === 'cliente_atc_legado' && hasAtcAdapterAddon
+      ? 'cliente_atc_legado'
+      : 'hugin_padrao'
+  const [reqPlanilhaAdapter, setReqPlanilhaAdapter] = useState(adapterSalvo)
   const [reqAprovacaoAtiva, setReqAprovacaoAtiva] = useState(Boolean(config?.req_aprovacao_ativa))
   const [reqAprovadorId, setReqAprovadorId] = useState(config?.req_aprovador_usuario_id || '')
   const [reqValorMinimo, setReqValorMinimo] = useState(
@@ -175,6 +183,7 @@ export default function ConfigForm({
     formData.append('nfe_xml_diretorio', nfeXmlDiretorio)
     formData.append('nfe_xml_local_padrao_id', nfeXmlLocalPadraoId)
     formData.append('req_saldo_insuficiente_modo', reqSaldoModo)
+    formData.append('req_planilha_adapter', reqPlanilhaAdapter)
     if (reqPlanilhaAutoAtender) formData.append('req_planilha_auto_atender', 'on')
     if (reqAprovacaoAtiva) formData.append('req_aprovacao_ativa', 'on')
     formData.append('req_aprovador_usuario_id', reqAprovadorId)
@@ -421,6 +430,61 @@ export default function ConfigForm({
                     </p>
                   </div>
                 </label>
+              </div>
+            </div>
+
+            <div className="border-t border-[#ffffff08] pt-5 space-y-3">
+              <h4 className="text-sm font-semibold text-white">
+                Formato padrão de importação por planilha
+              </h4>
+              <p className="text-[11px] text-gray-500 leading-relaxed">
+                Define o formato selecionado automaticamente ao abrir a tela de importação de
+                requisições. O operador poderá selecionar outro formato disponível durante a
+                importação.
+              </p>
+              <div className="grid gap-3">
+                <label
+                  className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition ${
+                    reqPlanilhaAdapter === 'hugin_padrao'
+                      ? 'border-[#2BAADF]/50 bg-[#2BAADF]/5 text-white'
+                      : 'border-[#ffffff0a] bg-[#0A0A0A] text-gray-300 hover:border-[#ffffff20]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="req_planilha_adapter"
+                    value="hugin_padrao"
+                    checked={reqPlanilhaAdapter === 'hugin_padrao'}
+                    onChange={() => setReqPlanilhaAdapter('hugin_padrao')}
+                    disabled={!canManage}
+                    className="mt-1 h-4 w-4 text-[#2BAADF] focus:ring-[#2BAADF]"
+                  />
+                  <div>
+                    <div className="text-sm font-semibold">Padrão Hugin Flow</div>
+                  </div>
+                </label>
+                {hasAtcAdapterAddon && (
+                  <label
+                    className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition ${
+                      reqPlanilhaAdapter === 'cliente_atc_legado'
+                        ? 'border-[#2BAADF]/50 bg-[#2BAADF]/5 text-white'
+                        : 'border-[#ffffff0a] bg-[#0A0A0A] text-gray-300 hover:border-[#ffffff20]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="req_planilha_adapter"
+                      value="cliente_atc_legado"
+                      checked={reqPlanilhaAdapter === 'cliente_atc_legado'}
+                      onChange={() => setReqPlanilhaAdapter('cliente_atc_legado')}
+                      disabled={!canManage}
+                      className="mt-1 h-4 w-4 text-[#2BAADF] focus:ring-[#2BAADF]"
+                    />
+                    <div>
+                      <div className="text-sm font-semibold">Cliente ATC (legado suprimentos)</div>
+                    </div>
+                  </label>
+                )}
               </div>
             </div>
 

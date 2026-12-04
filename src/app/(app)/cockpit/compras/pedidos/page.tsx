@@ -42,6 +42,7 @@ export default async function PedidosPage({
     status?: string
     q?: string
     tipo?: string
+    caixa_encerrada?: string
   }>
 }) {
   const filtros = await searchParams
@@ -210,6 +211,11 @@ export default async function PedidosPage({
         busca={busca}
         tipo={tipoFiltro}
       />
+      {filtros.caixa_encerrada === '1' ? (
+        <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100" role="status">
+          Caixa encerrada. O recebimento foi registrado.
+        </p>
+      ) : null}
       {error ? <p className="text-sm text-red-400">{error.message}</p> : null}
       <div className="overflow-hidden rounded-2xl border border-[#ffffff0a]">
         <table className="w-full text-left text-sm">

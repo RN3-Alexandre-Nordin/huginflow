@@ -2,7 +2,7 @@
 
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
-import { normalizarCodigoEtiqueta, resolverCodigosEtiqueta } from '@/lib/compras/codigo-etiqueta.mjs'
+import { normalizarCodigoEtiqueta } from '@/lib/compras/codigo-etiqueta.mjs'
 import { itemIntegralmenteConferido, quantidadeLeituraValida } from '@/lib/compras/conferencia-caixa-importada.mjs'
 import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
@@ -154,7 +154,36 @@ export async function identificarItemCaixa(input: { pedidoId: string; caixaId: s
     local_padrao?: string | null
   } | null
   if (!decisao?.status) return { error: 'Não foi possível identificar o item.' }
-  if (decisao.status === 'desconhecido') return { ok: true as const, status: 'desconhecido' as const, codigo }
+  if (decisao.status === 'desconhecido') {
+    return {
+      ok: true as const,
+      status: 'desconhecido' as const,
+      codigo,
+      mensagem: decisao.mensagem || 'Este código não está cadastrado. Cadastre o produto antes de registrar a ocorrência.',
+    }
+  }
+  if (decisao.status === 'inativo') {
+    return { ok: true as const, status: 'inativo' as const, mensagem: decisao.mensagem || 'O SKU está inativo.' }
+  }
+  if (decisao.status === 'sem_unidade') {
+    return { ok: true as const, status: 'sem_unidade' as const, mensagem: decisao.mensagem || 'O SKU não possui unidade de estoque. Regularize o cadastro antes de registrar a ocorrência.' }
+  }
+  if (decisao.status === 'ambiguo') {
+    return { ok: true as const, status: 'ambiguo' as const, mensagem: decisao.mensagem || 'O código corresponde a mais de um SKU.' }
+  }
+  if (decisao.status === 'fora' || decisao.status === 'outra_caixa') {
+    if (!decisao.sku_id || !decisao.codigo_sku) return { error: 'Não foi possível identificar o item.' }
+    return {
+      ok: true as const,
+      status: decisao.status as 'fora' | 'outra_caixa',
+      skuId: decisao.sku_id,
+      codigo: decisao.codigo_sku,
+      descricao: decisao.descricao || '',
+      unidade: decisao.unidade || '',
+      origem: decisao.origem || 'sku',
+      mensagem: decisao.mensagem || '',
+    }
+  }
   if (decisao.status !== 'unico' && decisao.status !== 'integral') {
     return { error: decisao.mensagem || 'Não foi possível identificar o item.' }
   }
@@ -175,41 +204,89 @@ export async function identificarItemCaixa(input: { pedidoId: string; caixaId: s
   }, decisao.origem, decisao.status)
 }
 
+type DecisaoCodigo = {
+  status?: string
+  mensagem?: string
+  origem?: 'alternativo' | 'sku'
+  pedido_item_id?: string
+  sku_id?: string
+  codigo_sku?: string
+  descricao?: string
+  descricao_fornecedor?: string
+  unidade?: string
+  quantidade_prevista?: number | null
+  quantidade_conferida?: number
+  local_padrao?: string | null
+}
+
 export async function identificarFotoCaixa(input: { pedidoId: string; caixaId: string; codigos: string[] }) {
   const acesso = await gate()
   if (acesso.error || !acesso.me || !acesso.supabase) return { error: acesso.error || 'Sem permissão.' }
   const contexto = await caixaAberta(acesso.supabase, acesso.me.empresa_id, input.pedidoId, input.caixaId)
   if (contexto.error || !contexto.pedido) return { error: contexto.error || 'Caixa indisponível.' }
-  const { data: linhas, error } = await acesso.supabase
-    .from('com_vw_conferencia_caixa')
-    .select('pedido_item_id, sku_id, codigo_sku, codigo_barras, descricao, descricao_fornecedor, unidade, quantidade_prevista, quantidade_conferida, local_padrao, codigo_parceiro')
-    .eq('empresa_id', acesso.me.empresa_id)
-    .eq('pedido_id', input.pedidoId)
-    .eq('caixa_id', input.caixaId)
-  if (error) return { error: 'Não foi possível identificar o item.' }
-  const daCaixa = deduplicar((linhas || []) as Array<LinhaView & { codigo_parceiro: string | null; codigo_barras: string | null }>) as Array<LinhaView & { codigo_parceiro: string | null; codigo_barras: string | null }>
-  const skus = [...new Map(daCaixa.map((linha) => [linha.sku_id, { id: linha.sku_id, codigo: linha.codigo_sku, codigo_barras: linha.codigo_barras, nome: linha.descricao }])).values()]
-  const deparas = daCaixa
-    .filter((linha) => linha.codigo_parceiro)
-    .map((linha) => ({ sku_id: linha.sku_id, codigo_parceiro: linha.codigo_parceiro as string }))
-  const resultado = resolverCodigosEtiqueta({
-    codigos: input.codigos || [],
-    skus,
-    deparas,
-    itens: daCaixa.map((item) => ({ id: item.pedido_item_id, sku_id: item.sku_id, descricao: item.descricao, saldo: null })),
-    porOcr: true,
-  })
-  if (resultado.status === 'ambiguo') return { error: 'A identificação do código é ambígua.' }
-  if (resultado.status === 'fora_do_pedido') return { error: 'O SKU não pertence a esta caixa.' }
-  if (resultado.status !== 'unico' || !('pedido_item_id' in resultado) || !resultado.pedido_item_id) {
-    return { ok: true as const, status: 'nenhum' as const }
+  const codigos = [...new Set((input.codigos || []).map((codigo) => String(codigo).trim()).filter((codigo) => normalizarCodigoEtiqueta(codigo)))].slice(0, 8)
+  if (!codigos.length) return { ok: true as const, status: 'nenhum' as const }
+  const respostas = await Promise.all(codigos.map((codigo) => acesso.supabase!.rpc('com_identificar_codigo_caixa', {
+    p_pedido_id: input.pedidoId,
+    p_caixa_id: input.caixaId,
+    p_codigo: codigo,
+  })))
+  if (respostas.some((resposta) => resposta.error)) return { error: 'Não foi possível identificar o item.' }
+  const decisoes = respostas.map((resposta, indice) => ({ codigo: codigos[indice], ...(resposta.data as DecisaoCodigo) }))
+  const relevantes = decisoes.filter((decisao) => decisao.status && decisao.status !== 'desconhecido')
+  if (!relevantes.length) {
+    return {
+      ok: true as const,
+      status: 'desconhecido' as const,
+      mensagem: 'Este código não está cadastrado. Cadastre o produto antes de registrar a ocorrência.',
+    }
   }
-  const pedidoItemId = resultado.pedido_item_id
-  const item = daCaixa.find((linha) => linha.pedido_item_id === pedidoItemId)
-  if (!item) return { error: 'O SKU não pertence a esta caixa.' }
-  const classificado = classificar([item], 'ocr')
-  if ('error' in classificado) return classificado
-  return { ...classificado, codigosOcr: (input.codigos || []).map((codigo) => String(codigo).trim()).filter(Boolean) }
+  const estados = new Set(relevantes.map((decisao) => decisao.status))
+  const skus = new Set(relevantes.map((decisao) => decisao.sku_id).filter(Boolean))
+  if (estados.size > 1 || skus.size > 1 || relevantes.some((decisao) => decisao.status === 'ambiguo')) {
+    return { ok: true as const, status: 'ambiguo' as const, mensagem: 'A identificação do código é ambígua.' }
+  }
+  const decisao = relevantes[0]
+  if (decisao.status === 'inativo') {
+    return { ok: true as const, status: 'inativo' as const, mensagem: decisao.mensagem || 'O SKU está inativo.' }
+  }
+  if (decisao.status === 'sem_unidade') {
+    return { ok: true as const, status: 'sem_unidade' as const, mensagem: decisao.mensagem || 'O SKU não possui unidade de estoque. Regularize o cadastro antes de registrar a ocorrência.' }
+  }
+  if (decisao.status === 'fora' || decisao.status === 'outra_caixa') {
+    if (!decisao.sku_id || !decisao.codigo_sku) return { error: 'Não foi possível identificar o item.' }
+    return {
+      ok: true as const,
+      status: decisao.status === 'outra_caixa' ? 'outra_caixa' as const : 'fora' as const,
+      skuId: decisao.sku_id,
+      codigo: decisao.codigo_sku,
+      descricao: decisao.descricao || '',
+      unidade: decisao.unidade || '',
+      origem: 'ocr' as const,
+      codigoLido: decisao.codigo,
+      mensagem: decisao.mensagem || '',
+      codigosOcr: codigos,
+    }
+  }
+  if (decisao.status !== 'unico' && decisao.status !== 'integral') {
+    return { error: decisao.mensagem || 'Não foi possível identificar o item.' }
+  }
+  if (!decisao.pedido_item_id || !decisao.sku_id) return { error: 'Não foi possível identificar o item.' }
+  return {
+    ...respostaLinha({
+      pedido_item_id: decisao.pedido_item_id,
+      sku_id: decisao.sku_id,
+      codigo_sku: decisao.codigo_sku || '',
+      descricao: decisao.descricao || '',
+      descricao_fornecedor: decisao.descricao_fornecedor || '',
+      unidade: decisao.unidade || '',
+      quantidade_prevista: decisao.quantidade_prevista ?? null,
+      quantidade_conferida: Number(decisao.quantidade_conferida || 0),
+      local_padrao: decisao.local_padrao || null,
+      caixa_id: input.caixaId,
+    }, 'ocr', decisao.status === 'integral' ? 'integral' : 'unico'),
+    codigosOcr: codigos,
+  }
 }
 
 export async function selecionarItemCaixa(input: { pedidoId: string; caixaId: string; pedidoItemId: string }) {
@@ -227,7 +304,46 @@ export async function selecionarItemCaixa(input: { pedidoId: string; caixaId: st
   if (error) return { error: 'Não foi possível identificar o item.' }
   const unicas = deduplicar((linhas || []) as LinhaView[])
   if (!unicas.length) return { error: 'O SKU não pertence a esta caixa.' }
+  const { data: sku, error: erroSku } = await acesso.supabase
+    .from('cad_skus')
+    .select('id, ativo')
+    .eq('empresa_id', acesso.me.empresa_id)
+    .eq('id', unicas[0].sku_id)
+    .maybeSingle()
+  if (erroSku) return { error: 'Não foi possível identificar o item.' }
+  if (!sku || sku.ativo === false) {
+    return { ok: true as const, status: 'inativo' as const, mensagem: 'O SKU está inativo.' }
+  }
   return classificar(unicas, 'manual')
+}
+
+export async function pesquisarSkuAtivoCaixa(input: { pedidoId: string; caixaId: string; termo: string }) {
+  const acesso = await gate()
+  if (acesso.error || !acesso.me || !acesso.supabase) return { error: acesso.error || 'Sem permissão.' }
+  const contexto = await caixaAberta(acesso.supabase, acesso.me.empresa_id, input.pedidoId, input.caixaId)
+  if (contexto.error) return { error: contexto.error || 'Caixa indisponível.' }
+  const termo = String(input.termo ?? '').trim().replace(/[%_,"]/g, '')
+  if (termo.length < 2) return { error: 'Informe ao menos 2 caracteres do código ou da descrição.' }
+  const padrao = `"%${termo}%"`
+  const { data, error } = await acesso.supabase
+    .from('cad_skus')
+    .select('id, codigo, descricao, nome, unidade_estoque')
+    .eq('empresa_id', acesso.me.empresa_id)
+    .eq('ativo', true)
+    .or(`codigo.ilike.${padrao},codigo_barras.ilike.${padrao},descricao.ilike.${padrao},nome.ilike.${padrao}`)
+    .order('codigo')
+    .limit(20)
+  if (error) return { error: 'Não foi possível pesquisar o SKU.' }
+  return {
+    ok: true as const,
+    termo,
+    skus: (data || []).map((sku) => ({
+      skuId: sku.id,
+      codigo: sku.codigo,
+      descricao: sku.descricao || sku.nome || sku.codigo,
+      unidade: sku.unidade_estoque || '',
+    })),
+  }
 }
 
 export async function confirmarLeituraCaixa(input: {
@@ -289,4 +405,69 @@ export async function confirmarLeituraCaixa(input: {
     itensConferidos: Number(gravado.itens_conferidos || 0),
     unidadesConferidas: Number(gravado.unidades_conferidas || 0),
   }
+}
+
+export async function registrarProdutoForaCaixa(input: {
+  pedidoId: string
+  caixaId: string
+  skuId: string
+  codigoLido: string
+  quantidade: number
+  requisicaoId: string
+  origem: 'sku' | 'alternativo' | 'ocr' | 'manual'
+  termo?: string
+}) {
+  const acesso = await gate()
+  if (acesso.error || !acesso.me || !acesso.supabase) return { error: acesso.error || 'Sem permissão.' }
+  const contexto = await caixaAberta(acesso.supabase, acesso.me.empresa_id, input.pedidoId, input.caixaId)
+  if (contexto.error) return { error: contexto.error || 'Caixa indisponível.' }
+  if (!quantidadeLeituraValida(input.quantidade)) return { error: 'Informe uma quantidade maior que zero, finita e compatível com numeric(14,4).' }
+  const { data, error } = await acesso.supabase.rpc('com_registrar_produto_fora_caixa', {
+    p_caixa_id: input.caixaId,
+    p_sku_id: input.skuId,
+    p_codigo_lido: input.codigoLido,
+    p_quantidade: input.quantidade,
+    p_requisicao_id: input.requisicaoId,
+    p_origem: input.origem,
+    p_termo: input.termo || null,
+  })
+  if (error) return { error: mensagemIdentificacao(error.message) }
+  const gravado = data as {
+    ok?: boolean
+    id?: string
+    sku_id?: string
+    codigo_sku?: string
+    codigo_lido?: string
+    descricao?: string
+    unidade?: string
+    quantidade?: number
+    retirada?: boolean
+  } | null
+  if (!gravado?.ok || !gravado.id) return { error: 'Não foi possível registrar a ocorrência.' }
+  return {
+    ok: true as const,
+    id: gravado.id,
+    skuId: gravado.sku_id || input.skuId,
+    codigo: gravado.codigo_sku || '',
+    codigoLido: gravado.codigo_lido || input.codigoLido,
+    descricao: gravado.descricao || '',
+    unidade: gravado.unidade || '',
+    quantidade: Number(gravado.quantidade),
+    retirada: gravado.retirada === true,
+  }
+}
+
+export async function retirarProdutoForaCaixa(input: { pedidoId: string; caixaId: string; ocorrenciaId: string }) {
+  const acesso = await gate()
+  if (acesso.error || !acesso.me || !acesso.supabase) return { error: acesso.error || 'Sem permissão.' }
+  const contexto = await caixaAberta(acesso.supabase, acesso.me.empresa_id, input.pedidoId, input.caixaId)
+  if (contexto.error) return { error: contexto.error || 'Caixa indisponível.' }
+  const { data, error } = await acesso.supabase.rpc('com_retirar_produto_fora_caixa', {
+    p_caixa_id: input.caixaId,
+    p_ocorrencia_id: input.ocorrenciaId,
+  })
+  if (error) return { error: mensagemIdentificacao(error.message) }
+  const gravado = data as { ok?: boolean; id?: string } | null
+  if (!gravado?.ok) return { error: 'Não foi possível retirar a ocorrência.' }
+  return { ok: true as const, id: gravado.id || input.ocorrenciaId }
 }

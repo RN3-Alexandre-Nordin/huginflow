@@ -20,14 +20,16 @@ import {
   quantidadeNormalizada,
   labelStatusCaixa,
   motivoConferenciaBloqueada,
+  incluirOcorrenciaFora,
   quantidadeDaFoto,
   quantidadeDoCodigoBarras,
   quantidadeLeituraValida,
   resumirConferenciaCaixa,
+  rotuloUnidadesPrevistas,
   saldoPendenteCaixa,
   sugerirQuantidadeLeitura,
 } from '@/lib/compras/conferencia-caixa-importada.mjs'
-import { confirmarLeituraCaixa, identificarFotoCaixa, identificarItemCaixa, selecionarItemCaixa } from './conferencia-caixa-actions'
+import { confirmarLeituraCaixa, identificarFotoCaixa, identificarItemCaixa, pesquisarSkuAtivoCaixa, registrarProdutoForaCaixa, retirarProdutoForaCaixa, selecionarItemCaixa } from './conferencia-caixa-actions'
 import FechamentoCaixaPainel from './FechamentoCaixaPainel'
 import type { FechamentoCaixa } from './fechamento-caixa-actions'
 
@@ -102,6 +104,33 @@ function falhaConferencia(res: unknown): res is { error: string } {
   return typeof res.error === 'string' && res.error.length > 0
 }
 
+type ProdutoFora = {
+  id: string
+  skuId: string
+  codigo: string
+  descricao: string
+  unidade: string
+  quantidade: number
+}
+
+type ForaPendente = {
+  skuId: string
+  codigo: string
+  descricao: string
+  unidade: string
+  codigoLido: string
+  outraCaixa: boolean
+  origem: Origem
+  termo?: string
+}
+
+type SkuEmpresa = {
+  skuId: string
+  codigo: string
+  descricao: string
+  unidade: string
+}
+
 type Etiqueta = {
   codigoSku: string
   descricao: string
@@ -123,6 +152,7 @@ export default function ConferenciaCaixaImportada({
   itensOmitidos,
   podeConferir,
   fechamentoInicial,
+  produtosFora,
 }: {
   pedidoId: string
   caixaId: string
@@ -136,10 +166,12 @@ export default function ConferenciaCaixaImportada({
   itensOmitidos: number
   podeConferir: boolean
   fechamentoInicial: FechamentoCaixa | null
+  produtosFora: ProdutoFora[]
 }) {
   const bloqueio = motivoConferenciaBloqueada({ statusCaixa, statusPedido })
   const [fechando, setFechando] = useState(false)
-  const ativo = !bloqueio && podeConferir && !fechando
+  const [caixaEncerrada, setCaixaEncerrada] = useState(false)
+  const ativo = !bloqueio && podeConferir && !fechando && !caixaEncerrada
   const campo = useRef<HTMLInputElement>(null)
   const campoQuantidade = useRef<HTMLInputElement>(null)
   const ocupado = useRef(false)
@@ -161,6 +193,7 @@ export default function ConferenciaCaixaImportada({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [termoManual, setTermoManual] = useState('')
+  const [skusEmpresa, setSkusEmpresa] = useState<SkuEmpresa[]>([])
   const [pistaOcr, setPistaOcr] = useState('')
   const [tecladoLeitura, setTecladoLeitura] = useState<'none' | 'text'>('none')
   const capturaRef = useRef<HTMLInputElement>(null)
@@ -170,6 +203,10 @@ export default function ConferenciaCaixaImportada({
   const [enterQuantidade, setEnterQuantidade] = useState(false)
   const [etiqueta, setEtiqueta] = useState<Etiqueta | null>(null)
   const [integral, setIntegral] = useState<Identificado | null>(null)
+  const [fora, setFora] = useState<ForaPendente | null>(null)
+  const [quantidadeFora, setQuantidadeFora] = useState('')
+  const [ocorrenciasFora, setOcorrenciasFora] = useState(produtosFora)
+  const campoQuantidadeFora = useRef<HTMLInputElement>(null)
   const [lendoFoto, setLendoFoto] = useState(false)
   const [composicao, setComposicao] = useState(itens)
   const [leiturasLocais, setLeiturasLocais] = useState(leituras)
@@ -189,11 +226,35 @@ export default function ConferenciaCaixaImportada({
   const popupQuantidade = Boolean(identificado && !divergencia && !etiqueta && !integral && !etapa)
 
   useEffect(() => {
-    if (ativo && !etiqueta && !popupQuantidade && !integral && !etapa) {
+    if (ativo && !etiqueta && !popupQuantidade && !integral && !etapa && !fora) {
       setTecladoLeitura('none')
       campo.current?.focus()
     }
-  }, [ativo, etiqueta, popupQuantidade, integral, etapa])
+  }, [ativo, etiqueta, popupQuantidade, integral, etapa, fora])
+
+  useEffect(() => {
+    if (fora) campoQuantidadeFora.current?.focus()
+  }, [fora])
+
+  const fechandoAntes = useRef(false)
+  useEffect(() => {
+    const estavaAberto = fechandoAntes.current
+    fechandoAntes.current = fechando
+    if (!estavaAberto || fechando || caixaEncerrada || bloqueio || !podeConferir) return
+    ignorarEnterCodigo.current = true
+    const liberar = () => {
+      ignorarEnterCodigo.current = false
+      window.removeEventListener('keyup', soltar)
+      window.clearTimeout(prazo)
+    }
+    const soltar = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter') return
+      liberar()
+    }
+    window.addEventListener('keyup', soltar)
+    const prazo = window.setTimeout(liberar, 400)
+    return () => liberar()
+  }, [fechando, caixaEncerrada, bloqueio, podeConferir])
 
   useEffect(() => {
     if (!popupQuantidade || !identificado) return
@@ -267,11 +328,14 @@ export default function ConferenciaCaixaImportada({
       return null
     })
     setTermoManual('')
+    setSkusEmpresa([])
     setPistaOcr('')
     setTecladoLeitura('none')
     setDivergencia(false)
     setQuantidade('')
     setIntegral(null)
+    setFora(null)
+    setQuantidadeFora('')
     setAvisoExcedente(null)
     setAutorizacaoExcedente(null)
     setErro(null)
@@ -299,7 +363,7 @@ export default function ConferenciaCaixaImportada({
 
   async function buscar(event: React.FormEvent) {
     event.preventDefault()
-    if (ignorarEnterCodigo.current || !ativo || ocupado.current || etiqueta || popupQuantidade || integral || etapa) return
+    if (ignorarEnterCodigo.current || !ativo || ocupado.current || etiqueta || popupQuantidade || integral || etapa || fora) return
     const lido = codigoLido.trim()
     if (!lido) return
     ocupado.current = true
@@ -317,7 +381,32 @@ export default function ConferenciaCaixaImportada({
       return
     }
     if (res.status === 'desconhecido') {
+      setErro(res.mensagem)
       setEtapa('menu')
+      return
+    }
+    if (res.status === 'inativo' || res.status === 'sem_unidade' || res.status === 'ambiguo') {
+      setErro(res.mensagem)
+      campo.current?.focus()
+      return
+    }
+    if (res.status === 'fora' || res.status === 'outra_caixa') {
+      if (!res.unidade) {
+        setErro('O SKU não possui unidade de estoque. Regularize o cadastro antes de registrar a ocorrência.')
+        campo.current?.focus()
+        return
+      }
+      setFora({
+        skuId: res.skuId,
+        codigo: res.codigo,
+        descricao: res.descricao,
+        unidade: res.unidade,
+        codigoLido: lido,
+        outraCaixa: res.status === 'outra_caixa',
+        origem: res.origem === 'alternativo' ? 'alternativo' : 'sku',
+      })
+      setQuantidadeFora('')
+      requisicao.current = crypto.randomUUID()
       return
     }
     if (res.status === 'integral') {
@@ -338,6 +427,7 @@ export default function ConferenciaCaixaImportada({
       setIntegral(aviso)
       return
     }
+    if (res.status !== 'unico') return
     const proximo: Identificado = {
       pedidoItemId: res.pedidoItemId,
       codigoSku: res.codigo,
@@ -409,11 +499,37 @@ export default function ConferenciaCaixaImportada({
         setEtapa('manual')
         return
       }
-      if (res.status === 'nenhum') {
+      if (res.status === 'nenhum' || res.status === 'desconhecido') {
         setEtapa('manual')
-        setErro('O item não foi identificado na foto. Pesquise entre os SKUs desta caixa.')
+        setErro(res.status === 'desconhecido' ? res.mensagem : 'O item não foi identificado na foto. Pesquise um SKU ativo da empresa.')
         return
       }
+      if (res.status === 'inativo' || res.status === 'sem_unidade' || res.status === 'ambiguo') {
+        setErro(res.mensagem)
+        setEtapa('manual')
+        return
+      }
+      if (res.status === 'fora' || res.status === 'outra_caixa') {
+        if (!res.unidade) {
+          setErro('O SKU não possui unidade de estoque. Regularize o cadastro antes de registrar a ocorrência.')
+          setEtapa('manual')
+          return
+        }
+        setFora({
+          skuId: res.skuId,
+          codigo: res.codigo,
+          descricao: res.descricao,
+          unidade: res.unidade,
+          codigoLido: res.codigoLido || codigoLido,
+          outraCaixa: res.status === 'outra_caixa',
+          origem: 'ocr',
+        })
+        setQuantidadeFora('')
+        setEtapa(null)
+        requisicao.current = crypto.randomUUID()
+        return
+      }
+      if (res.status !== 'unico' && res.status !== 'integral') return
       if (res.status === 'integral' || itemIntegralmenteConferido(res.quantidadePrevista, res.quantidadeConferida)) {
         setIntegral({
           pedidoItemId: res.pedidoItemId,
@@ -470,6 +586,10 @@ export default function ConferenciaCaixaImportada({
     ocupado.current = false
     if (falhaConferencia(res)) {
       setErro(res.error)
+      return
+    }
+    if (res.status === 'inativo') {
+      setErro(res.mensagem)
       return
     }
     if (res.status === 'integral') {
@@ -668,6 +788,107 @@ export default function ConferenciaCaixaImportada({
     campo.current?.focus()
   }
 
+  function cancelarFora() {
+    setFora(null)
+    setQuantidadeFora('')
+    campo.current?.focus()
+  }
+
+  async function confirmarFora(event: React.FormEvent) {
+    event.preventDefault()
+    if (!fora || ocupado.current) return
+    if (!quantidadeLeituraValida(quantidadeFora)) {
+      setErro('Informe a quantidade encontrada.')
+      return
+    }
+    const qtd = Number(quantidadeNormalizada(quantidadeFora))
+    ocupado.current = true
+    setErro(null)
+    const res = await registrarProdutoForaCaixa({
+      pedidoId,
+      caixaId,
+      skuId: fora.skuId,
+      codigoLido: fora.codigoLido,
+      quantidade: qtd,
+      requisicaoId: requisicao.current,
+      origem: fora.origem,
+      termo: fora.termo,
+    })
+    ocupado.current = false
+    if (falhaConferencia(res)) {
+      setErro(res.error)
+      return
+    }
+    setOcorrenciasFora((atual) => incluirOcorrenciaFora(atual, {
+      id: res.id,
+      skuId: res.skuId,
+      codigo: res.codigo || fora.codigo,
+      descricao: res.descricao || fora.descricao,
+      unidade: res.unidade || fora.unidade,
+      quantidade: res.quantidade,
+      retirada: res.retirada,
+    }))
+    setFora(null)
+    setQuantidadeFora('')
+    setCodigoLido('')
+    campo.current?.focus()
+  }
+
+  async function buscarSkuEmpresa() {
+    setErro(null)
+    const res = await pesquisarSkuAtivoCaixa({ pedidoId, caixaId, termo: termoManual })
+    if (falhaConferencia(res)) {
+      setErro(res.error)
+      setSkusEmpresa([])
+      return
+    }
+    setSkusEmpresa(res.skus)
+    if (!res.skus.length) setErro('Nenhum SKU ativo desta empresa corresponde ao código ou à descrição.')
+  }
+
+  function escolherSkuEmpresa(sku: SkuEmpresa) {
+    if (!codigoLido.trim()) {
+      setErro('O código originalmente lido precisa permanecer na identificação.')
+      return
+    }
+    if (!sku.unidade) {
+      setErro('O SKU não possui unidade de estoque. Regularize o cadastro antes de registrar a ocorrência.')
+      return
+    }
+    const daCaixa = composicao.find((item) => item.skuId === sku.skuId)
+    if (daCaixa) {
+      void escolherManual(daCaixa.pedidoItemId)
+      return
+    }
+    setFora({
+      skuId: sku.skuId,
+      codigo: sku.codigo,
+      descricao: sku.descricao,
+      unidade: sku.unidade,
+      codigoLido: codigoLido.trim(),
+      outraCaixa: false,
+      origem: 'manual',
+      termo: termoManual.trim(),
+    })
+    setQuantidadeFora('')
+    setEtapa(null)
+    requisicao.current = crypto.randomUUID()
+  }
+
+  async function retirarFora(id: string) {
+    if (ocupado.current) return
+    ocupado.current = true
+    setErro(null)
+    const res = await retirarProdutoForaCaixa({ pedidoId, caixaId, ocorrenciaId: id })
+    ocupado.current = false
+    if (falhaConferencia(res)) {
+      setErro(res.error)
+      return
+    }
+    setOcorrenciasFora((atual) => atual.filter((item) => item.id !== id))
+    campo.current?.focus()
+  }
+
   const candidatosManuais: ComposicaoCaixa[] = filtrarCandidatosManuais(composicao, termoManual)
   const saldoPendente = identificado && identificado.quantidadePrevista != null
     ? identificado.quantidadePrevista - identificado.quantidadeConferida
@@ -712,7 +933,7 @@ export default function ConferenciaCaixaImportada({
             ref={campo}
             value={codigoLido}
             autoFocus
-            disabled={!ativo || !!etiqueta || popupQuantidade || !!integral || !!etapa}
+            disabled={!ativo || !!etiqueta || popupQuantidade || !!integral || !!etapa || !!fora}
             inputMode={tecladoLeitura}
             autoComplete="off"
             autoCorrect="off"
@@ -767,10 +988,32 @@ export default function ConferenciaCaixaImportada({
         <Indicador titulo="SKUs previstos" valor={String(resumo.skusPrevistos)} />
         <Indicador
           titulo="Unidades previstas"
-          valor={resumo.unidadesIncompativeis ? 'Unidades incompatíveis' : `${resumo.unidadesPrevistas ?? 0}${resumo.previstoParcial ? ' (parcial)' : ''}`}
+          valor={rotuloUnidadesPrevistas(resumo)}
         />
         <Indicador titulo="Itens conferidos" valor={String(resumo.itensConferidos)} />
         <Indicador titulo="Unidades conferidas" valor={resumo.unidadesIncompativeis ? 'Unidades incompatíveis' : String(resumo.unidadesConferidas ?? 0)} />
+      </section>
+
+      <section className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-5">
+        <h2 className="text-base font-semibold text-white">Fora da composição</h2>
+        {ocorrenciasFora.length === 0 ? (
+          <p className="mt-3 text-sm text-gray-400">Nenhum produto de fora da composição registrado nesta caixa.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-[#ffffff08]">
+            {ocorrenciasFora.map((item) => (
+              <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+                <div>
+                  <p className="font-mono text-sm text-[#2BAADF]">{item.codigo}</p>
+                  <p className="text-sm text-white">{item.descricao}</p>
+                  <p className="text-xs text-gray-400">{item.quantidade} {item.unidade}</p>
+                </div>
+                {ativo ? (
+                  <button type="button" onClick={() => void retirarFora(item.id)} className="shrink-0 rounded-xl border border-[#ffffff14] px-3 py-2 text-sm text-gray-200">Retirar</button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <details className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-5">
@@ -790,7 +1033,19 @@ export default function ConferenciaCaixaImportada({
         )}
       </details>
 
-      <FechamentoCaixaPainel pedidoId={pedidoId} caixaId={caixaId} ativo={!bloqueio && podeConferir} inicial={fechamentoInicial} onOcupacao={setFechando} />
+      <FechamentoCaixaPainel
+        pedidoId={pedidoId}
+        caixaId={caixaId}
+        pedidoNumero={pedidoNumero}
+        codigoCaixa={codigo}
+        ativo={!bloqueio && podeConferir && !caixaEncerrada}
+        caixaAberta={!bloqueio && !caixaEncerrada}
+        outrasJanelas={Boolean(identificado || etapa || integral || etiqueta || fora)}
+        composicao={composicao}
+        inicial={fechamentoInicial}
+        onOcupacao={setFechando}
+        onEncerrada={() => setCaixaEncerrada(true)}
+      />
 
       {popupQuantidade && identificado ? (
         <div
@@ -861,7 +1116,7 @@ export default function ConferenciaCaixaImportada({
             <p className="font-mono text-sm text-[#2BAADF]">{codigoLido}</p>
             {etapa === 'menu' ? (
               <div className="mt-3 space-y-3">
-                <p className="text-sm text-gray-300">Código não identificado.</p>
+                <p className="text-sm text-gray-300">Este código não está cadastrado. Cadastre o produto antes de registrar a ocorrência. A foto e a identificação manual continuam disponíveis para um SKU já cadastrado.</p>
                 {erro ? <p className="text-sm text-amber-200">{erro}</p> : null}
                 <div className="grid gap-2">
                   <button type="button" onClick={abrirCamera} className="min-h-11 rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white">Tirar foto</button>
@@ -884,7 +1139,7 @@ export default function ConferenciaCaixaImportada({
             ) : null}
             {etapa === 'manual' ? (
               <div className="mt-3 space-y-3">
-                <p className="text-sm text-gray-300">Pesquise um SKU previsto nesta caixa. A descrição da foto, quando houver, só auxilia a pesquisa.</p>
+                <p className="text-sm text-gray-300">Pesquise um SKU previsto nesta caixa ou informe o código de um SKU ativo da empresa.</p>
                 <input
                   value={termoManual}
                   onChange={(event) => setTermoManual(event.target.value)}
@@ -907,9 +1162,25 @@ export default function ConferenciaCaixaImportada({
                   })}
                 </ul>
                 {candidatosManuais.length === 0 ? (
-                  <p className="text-sm text-amber-200">O item não foi identificado nesta caixa.</p>
+                  <p className="text-sm text-amber-200">O item não foi identificado nesta caixa. A pesquisa abaixo usa os SKUs ativos da empresa.</p>
                 ) : null}
-                <div className="flex justify-end">
+                {skusEmpresa.length > 0 ? (
+                  <ul className="max-h-48 space-y-2 overflow-y-auto">
+                    {skusEmpresa.map((sku) => (
+                      <li key={sku.skuId}>
+                        <button type="button" onClick={() => escolherSkuEmpresa(sku)} className="min-h-11 w-full rounded-xl border border-[#ffffff14] px-3 py-2 text-left">
+                          <p className="font-mono text-sm text-[#2BAADF]">{sku.codigo}</p>
+                          <p className="text-sm text-white">{sku.descricao}</p>
+                          <p className="text-xs text-gray-400">Unidade {sku.unidade || 'cadastro sem unidade'} · Código lido {codigoLido || '—'}</p>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => void buscarSkuEmpresa()} className="min-h-11 rounded-xl border border-[#ffffff14] px-4 py-2 text-sm text-gray-100">
+                    Buscar SKU ativo da empresa
+                  </button>
                   <button type="button" onClick={limparLeitura} className="min-h-11 rounded-xl border border-[#ffffff14] px-4 py-2 text-sm text-gray-200">Cancelar</button>
                 </div>
               </div>
@@ -927,6 +1198,36 @@ export default function ConferenciaCaixaImportada({
               </div>
             ) : null}
           </div>
+        </div>
+      ) : null}
+
+      {fora ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Produto fora da composição">
+          <form onSubmit={confirmarFora} className="w-full max-w-lg space-y-3 rounded-2xl border border-[#ffffff14] bg-[#111111] p-6">
+            <p className="text-sm font-semibold text-white">
+              {fora.outraCaixa
+                ? 'Este código pertence a outra caixa deste pedido. Confirma que ele foi encontrado nesta caixa?'
+                : 'Este produto não pertence à composição desta caixa. Confirma que ele foi encontrado?'}
+            </p>
+            <p className="font-mono text-sm text-[#2BAADF]">{fora.codigo}</p>
+            <p className="text-sm text-gray-400">Código lido: {fora.codigoLido} · Origem: {fora.origem}</p>
+            <p className="text-sm text-white">{fora.descricao}</p>
+            <p className="text-sm text-gray-400">Unidade: {fora.unidade || '—'}</p>
+            <label className="block text-[10px] font-black uppercase tracking-widest text-gray-600" htmlFor="quantidade-fora">Quantidade encontrada</label>
+            <input
+              id="quantidade-fora"
+              ref={campoQuantidadeFora}
+              value={quantidadeFora}
+              onChange={(event) => setQuantidadeFora(event.target.value)}
+              inputMode="decimal"
+              className="h-12 w-full rounded-xl border border-[#ffffff14] bg-[#0A0A0A] px-4 font-mono text-sm text-white"
+            />
+            {erro ? <p className="text-sm text-amber-200">{erro}</p> : null}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={cancelarFora} className="rounded-xl border border-[#ffffff14] px-4 py-2 text-sm text-gray-200">Cancelar</button>
+              <button type="submit" className="rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white">Confirmar divergência</button>
+            </div>
+          </form>
         </div>
       ) : null}
 

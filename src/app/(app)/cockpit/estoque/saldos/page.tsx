@@ -1,14 +1,16 @@
 import Link from 'next/link'
+import { redirect } from 'next/navigation'
 import { createClient } from '@/utils/supabase/server'
 import { Boxes, BookOpen, Lock, Building2, MapPin, Layers } from 'lucide-react'
 import BackTextButton from '@/components/BackTextButton'
-import DebouncedSearchBox from '@/components/DebouncedSearchBox'
-import UrlFilterSelect from '@/components/UrlFilterSelect'
 import EstoqueAreaNav from '@/components/estoque/EstoqueAreaNav'
 import EstoquePagination from '@/components/estoque/EstoquePagination'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
 import { estoqueRange, parseEstoquePage } from '@/lib/estoque/listagem'
+import { BUSCA_LIMITE, filtroCodigosSku, filtroNomeSku, ordenarPorCodigo } from '@/lib/estoque/busca-cadastro.mjs'
+import { EstoqueBuscaCampo } from '../busca-campo'
+import { saldosCamposPendentes } from '@/lib/estoque/saldos-criterios.mjs'
 
 export const metadata = { title: 'Posição de Saldos | HuginFlow' }
 
@@ -17,13 +19,26 @@ type VisaoProprio = 'por_local' | 'total'
 interface PageProps {
   searchParams: Promise<{
     aba?: string
-    q?: string
     local_id?: string
     visao?: string
-    validade?: string
     page?: string
+    sku_id?: string
+    sku_q?: string
+    consultar?: string
   }>
 }
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+type SkuCandidato = {
+  id: string
+  codigo: string
+  nome: string
+  codigo_barras: string | null
+}
+
+type BuscaLocal = { id: string; codigo: string; nome: string }
 
 type LoteEmbed = {
   id?: string
@@ -42,7 +57,12 @@ type SaldoProprioRow = {
     nome: string
     unidade_estoque: string
   } | null
-  cad_locais_estoque: { id: string; codigo: string; nome: string } | null
+  cad_locais_estoque: {
+    id: string
+    codigo: string
+    nome: string
+    temporario?: boolean | null
+  } | null
   est_lotes_produto: LoteEmbed | LoteEmbed[] | null
 }
 
@@ -101,17 +121,18 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
 
   const {
     aba = 'proprio',
-    q,
     local_id,
     visao: visaoParam,
-    validade: validadeParam,
     page: pageParam,
+    sku_id,
+    sku_q,
+    consultar: consultarParam,
   } = await searchParams
   const visao: VisaoProprio = visaoParam === 'total' ? 'total' : 'por_local'
-  const validadeFiltro =
-    validadeParam === 'a_vencer' || validadeParam === 'vencido' ? validadeParam : ''
   const { page, from, to, pageSize } = estoqueRange(parseEstoquePage(pageParam))
   const empresaId = me?.empresa_id ?? ''
+  const skuBusca = (sku_q ?? '').trim()
+  const skuIdUrl = UUID_RE.test(sku_id ?? '') ? (sku_id as string) : ''
   const supabase = await createClient()
   const hoje = new Date()
   const hojeIso = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`
@@ -121,17 +142,112 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   })()
 
-  const { data: locais } = await supabase
-    .from('cad_locais_estoque')
-    .select('id, codigo, nome')
-    .eq('empresa_id', empresaId)
-    .eq('ativo', true)
-    .order('codigo')
+  let skuResolvido: SkuCandidato | null = null
+  let skuCandidatos: SkuCandidato[] = []
+  let avisoProduto: string | null = null
+
+  if (skuBusca) {
+    if (!empresaId) {
+      avisoProduto = 'Empresa da sessão não identificada. A pesquisa de produto foi interrompida.'
+    } else {
+      const filtroCodigo = filtroCodigosSku(skuBusca)
+      const filtroNome = filtroNomeSku(skuBusca)
+      const { data: exatos, error: erroExato } = filtroCodigo
+        ? await supabase
+            .from('cad_skus')
+            .select('id, codigo, nome, codigo_barras')
+            .eq('empresa_id', empresaId)
+            .or(filtroCodigo)
+            .order('codigo')
+            .limit(BUSCA_LIMITE)
+        : { data: [], error: null }
+      if (erroExato) {
+        avisoProduto = erroExato.message
+      } else {
+        let lista = ordenarPorCodigo((exatos ?? []) as SkuCandidato[], skuBusca)
+        if (lista.length === 0 && filtroNome) {
+          const { data: parciais, error: erroParcial } = await supabase
+            .from('cad_skus')
+            .select('id, codigo, nome, codigo_barras')
+            .eq('empresa_id', empresaId)
+            .ilike('nome', filtroNome)
+            .order('codigo')
+            .limit(BUSCA_LIMITE)
+          if (erroParcial) avisoProduto = erroParcial.message
+          else lista = (parciais ?? []) as SkuCandidato[]
+        }
+        if (!avisoProduto && lista.length === 1) skuResolvido = lista[0]
+        else if (!avisoProduto && lista.length > 1) {
+          skuCandidatos = lista
+          avisoProduto = 'Mais de um produto encontrado. Escolha o SKU.'
+        } else if (!avisoProduto) {
+          avisoProduto = 'Nenhum produto encontrado para esse código, código de barras ou descrição.'
+        }
+      }
+    }
+  } else if (skuIdUrl && empresaId) {
+    const { data: skuRow, error: erroSku } = await supabase
+      .from('cad_skus')
+      .select('id, codigo, nome, codigo_barras')
+      .eq('empresa_id', empresaId)
+      .eq('id', skuIdUrl)
+      .maybeSingle()
+    if (erroSku) avisoProduto = erroSku.message
+    else if (skuRow) skuResolvido = skuRow as SkuCandidato
+    else avisoProduto = 'Nenhum produto encontrado nesta empresa.'
+  }
+
+  if (skuBusca && skuResolvido && skuCandidatos.length === 0) {
+    const destino = new URLSearchParams()
+    destino.set('aba', aba)
+    destino.set('visao', visao)
+    destino.set('sku_id', skuResolvido.id)
+    if (aba === 'proprio' && visao === 'por_local' && local_id) destino.set('local_id', local_id)
+    redirect(`/cockpit/estoque/saldos?${destino.toString()}`)
+  }
+
+  const localInformado = (local_id ?? '').trim()
+  const localUuid = UUID_RE.test(localInformado) ? localInformado : ''
+  let localSelecionado: BuscaLocal | null = null
+  if (localUuid && empresaId) {
+    const { data: localRow } = await supabase
+      .from('cad_locais_estoque')
+      .select('id, codigo, nome')
+      .eq('empresa_id', empresaId)
+      .eq('id', localUuid)
+      .maybeSingle()
+    if (localRow) localSelecionado = localRow
+  }
+  const localDaEmpresa = Boolean(localSelecionado)
+  const consultaPorLocal = aba === 'proprio' && visao === 'por_local'
+  const pendencias = saldosCamposPendentes({
+    aba,
+    visao,
+    skuId: skuResolvido?.id ?? '',
+    skuTexto: skuBusca,
+    localId: localUuid,
+    localDaEmpresa,
+  })
+  const localAlheio = consultaPorLocal && Boolean(localInformado) && !localDaEmpresa
+  const criteriosConsulta = pendencias.consultar && !localAlheio
+
+  const querConsultar = consultarParam === '1'
+  const produtoPendente = Boolean(skuBusca && !skuResolvido)
+  let motivoBloqueio: 'local_alheio' | 'criterio' | null = null
+  if (querConsultar && !produtoPendente) {
+    if (localAlheio) motivoBloqueio = 'local_alheio'
+    else if (!empresaId || !criteriosConsulta) motivoBloqueio = 'criterio'
+  }
+  const erroProduto = querConsultar && !localAlheio ? pendencias.produto : ''
+  const erroLocal = querConsultar && !localAlheio ? pendencias.local : ''
+
+  const consultarSaldo =
+    querConsultar && !motivoBloqueio && !produtoPendente && Boolean(empresaId) && criteriosConsulta
 
   let saldosProprios: SaldoProprioRow[] = []
   let saldosConsolidados: SaldoConsolidadoRow[] = []
   let totalRows = 0
-  let consolidadoErro: string | null = null
+  let consultaErro: string | null = null
 
   let saldosTerceiros: Array<{
     quantidade: number
@@ -139,44 +255,24 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
     crm_leads: { id: string; nome: string; documento: string | null } | null
   }> = []
 
-  if (aba === 'proprio') {
-    if (visao === 'total') {
-      let query = supabase
+  if (consultarSaldo) {
+    const skuId = skuResolvido?.id
+    if (aba === 'proprio' && visao === 'total' && skuId) {
+      const { data, count, error: consErr } = await supabase
         .from('est_vw_saldos_consolidados')
         .select('sku_id, sku_codigo, sku_nome, unidade_estoque, quantidade', {
           count: 'exact',
         })
+        .eq('empresa_id', empresaId)
+        .eq('sku_id', skuId)
         .order('quantidade', { ascending: false })
         .range(from, to)
-
-      if (!isSuperAdmin) query = query.eq('empresa_id', empresaId)
-      if (q?.trim()) {
-        const term = q.trim()
-        query = query.or(`sku_codigo.ilike.%${term}%,sku_nome.ilike.%${term}%`)
+      if (consErr) consultaErro = consErr.message
+      else {
+        saldosConsolidados = (data as SaldoConsolidadoRow[]) || []
+        totalRows = count ?? saldosConsolidados.length
       }
-
-      const { data, count, error: consErr } = await query
-      if (consErr) consolidadoErro = consErr.message
-      saldosConsolidados = (data as SaldoConsolidadoRow[]) || []
-      totalRows = count ?? saldosConsolidados.length
-    } else {
-      let skuIds: string[] | null = null
-      if (q?.trim()) {
-        const term = q.trim()
-        let skuQ = supabase
-          .from('cad_skus')
-          .select('id')
-          .or(`codigo.ilike.%${term}%,nome.ilike.%${term}%`)
-          .limit(200)
-        if (!isSuperAdmin) skuQ = skuQ.eq('empresa_id', empresaId)
-        const { data: skusMatch } = await skuQ
-        skuIds = (skusMatch || []).map((s) => s.id)
-      }
-
-      const loteJoin = validadeFiltro
-        ? 'est_lotes_produto!inner(id, numero_lote, data_validade)'
-        : 'est_lotes_produto(id, numero_lote, data_validade)'
-
+    } else if (aba === 'proprio') {
       let query = supabase
         .from('est_saldos')
         .select(
@@ -186,76 +282,54 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
           quantidade,
           lote_produto_id,
           cad_skus (id, codigo, nome, unidade_estoque),
-          cad_locais_estoque (id, codigo, nome),
-          ${loteJoin}
+          cad_locais_estoque (id, codigo, nome, temporario),
+          est_lotes_produto(id, numero_lote, data_validade)
         `,
           { count: 'exact' },
         )
+        .eq('empresa_id', empresaId)
+
+      if (skuId) query = query.eq('sku_id', skuId)
+      if (localDaEmpresa) query = query.eq('local_id', localUuid)
+      query = query.order('quantidade', { ascending: false }).range(from, to)
+
+      const { data, count, error } = await query
+      if (error) {
+        consultaErro = error.message
+      } else {
+        saldosProprios = ((data as unknown as SaldoProprioRow[]) || []).sort((a, b) => {
+          const ca = a.cad_locais_estoque?.codigo || ''
+          const cb = b.cad_locais_estoque?.codigo || ''
+          if (ca !== cb) return ca.localeCompare(cb)
+          const skuCmp = (a.cad_skus?.codigo || '').localeCompare(b.cad_skus?.codigo || '')
+          if (skuCmp !== 0) return skuCmp
+          const la = unwrapLote(a.est_lotes_produto)?.numero_lote || ''
+          const lb = unwrapLote(b.est_lotes_produto)?.numero_lote || ''
+          return la.localeCompare(lb)
+        })
+        totalRows = count ?? saldosProprios.length
+      }
+    } else if (skuId) {
+      const { data, count, error } = await supabase
+        .from('est_saldos_poder_terceiros')
+        .select(
+          `
+          quantidade,
+          cad_skus (id, codigo, nome, unidade_estoque),
+          crm_leads (id, nome, documento)
+        `,
+          { count: 'exact' },
+        )
+        .eq('empresa_id', empresaId)
+        .eq('sku_id', skuId)
+        .gt('quantidade', 0)
         .order('quantidade', { ascending: false })
         .range(from, to)
-
-      if (!isSuperAdmin) query = query.eq('empresa_id', empresaId)
-      if (local_id) query = query.eq('local_id', local_id)
-      if (skuIds) {
-        if (skuIds.length === 0) {
-          query = query.eq('sku_id', '00000000-0000-0000-0000-000000000000')
-        } else {
-          query = query.in('sku_id', skuIds)
-        }
+      if (error) consultaErro = error.message
+      else {
+        saldosTerceiros = (data as unknown as typeof saldosTerceiros) || []
+        totalRows = count ?? saldosTerceiros.length
       }
-      if (validadeFiltro === 'vencido') {
-        query = query
-          .not('lote_produto_id', 'is', null)
-          .lt('est_lotes_produto.data_validade', hojeIso)
-      } else if (validadeFiltro === 'a_vencer') {
-        query = query
-          .not('lote_produto_id', 'is', null)
-          .gte('est_lotes_produto.data_validade', hojeIso)
-          .lte('est_lotes_produto.data_validade', em30Iso)
-      }
-
-      const { data, count } = await query
-      saldosProprios = ((data as unknown as SaldoProprioRow[]) || []).sort((a, b) => {
-        const ca = a.cad_locais_estoque?.codigo || ''
-        const cb = b.cad_locais_estoque?.codigo || ''
-        if (ca !== cb) return ca.localeCompare(cb)
-        const skuCmp = (a.cad_skus?.codigo || '').localeCompare(b.cad_skus?.codigo || '')
-        if (skuCmp !== 0) return skuCmp
-        const la = unwrapLote(a.est_lotes_produto)?.numero_lote || ''
-        const lb = unwrapLote(b.est_lotes_produto)?.numero_lote || ''
-        return la.localeCompare(lb)
-      })
-      totalRows = count ?? saldosProprios.length
-    }
-  } else {
-    let query = supabase
-      .from('est_saldos_poder_terceiros')
-      .select(
-        `
-        quantidade,
-        cad_skus (id, codigo, nome, unidade_estoque),
-        crm_leads (id, nome, documento)
-      `,
-        { count: 'exact' },
-      )
-      .gt('quantidade', 0)
-      .order('quantidade', { ascending: false })
-      .range(from, to)
-
-    if (!isSuperAdmin) query = query.eq('empresa_id', empresaId)
-
-    const { data, count } = await query
-    saldosTerceiros = (data as unknown as typeof saldosTerceiros) || []
-    totalRows = count ?? saldosTerceiros.length
-
-    if (q?.trim()) {
-      const term = q.trim().toLowerCase()
-      saldosTerceiros = saldosTerceiros.filter(
-        (s) =>
-          s.cad_skus?.codigo.toLowerCase().includes(term) ||
-          s.cad_skus?.nome.toLowerCase().includes(term) ||
-          s.crm_leads?.nome.toLowerCase().includes(term),
-      )
     }
   }
 
@@ -267,11 +341,17 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
     return p.toString()
   }
 
+  const skuParams = {
+    ...(skuResolvido ? { sku_id: skuResolvido.id } : {}),
+    ...(consultarSaldo ? { consultar: '1' } : {}),
+  }
+  const filtrosAtivos = Boolean(skuResolvido || skuBusca || local_id)
+
   const pagerQuery = qsBase({
     aba,
-    ...(aba === 'proprio' ? { visao } : {}),
-    q,
-    ...(aba === 'proprio' && visao === 'por_local' ? { local_id, validade: validadeFiltro || undefined } : {}),
+    visao,
+    ...skuParams,
+    ...(aba === 'proprio' && visao === 'por_local' ? { local_id } : {}),
   })
 
   // Agrupa posição por depósito (só totalizadores por local + linhas SKU limpas)
@@ -283,6 +363,7 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
             {
               localId: string
               label: string
+              temporario: boolean
               rows: SaldoProprioRow[]
             }
           >()
@@ -297,6 +378,7 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
               map.set(key, {
                 localId: s.local_id,
                 label,
+                temporario: loc?.temporario === true,
                 rows: [s],
               })
             }
@@ -315,9 +397,6 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
             <Boxes className="h-5 w-5 text-emerald-400" />
             Posição de Saldos
           </h1>
-          <p className="text-xs text-gray-400 mt-0.5">
-            Totalizadores da posição atual — não é o histórico de lançamentos (isso é o Cardex).
-          </p>
         </div>
 
         <Link
@@ -329,160 +408,195 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
         </Link>
       </div>
 
-      <div className="bg-[#121820] border border-[#ffffff0a] rounded-2xl p-4 space-y-4 shadow-xl">
-        <div className="flex flex-col gap-4 border-b border-[#ffffff08] pb-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href={`/cockpit/estoque/saldos?${qsBase({
-                  aba: 'proprio',
-                  visao,
-                  q,
-                  ...(visao === 'por_local' ? { local_id } : {}),
-                  ...(visao === 'por_local' && validadeFiltro
-                    ? { validade: validadeFiltro }
-                    : {}),
-                })}`}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 ${
-                  aba === 'proprio'
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    : 'text-gray-400 hover:text-white hover:bg-[#ffffff05]'
-                }`}
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                Estoque próprio
-              </Link>
-              <Link
-                href={`/cockpit/estoque/saldos?${qsBase({ aba: 'terceiros', q })}`}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 ${
-                  aba === 'terceiros'
-                    ? 'bg-purple-500/15 text-purple-400 border border-purple-500/30'
-                    : 'text-gray-400 hover:text-white hover:bg-[#ffffff05]'
-                }`}
-              >
-                <Building2 className="h-3.5 w-3.5" />
-                Em poder de terceiros
-              </Link>
-            </div>
+      <div className="bg-[#121820] border border-[#ffffff0a] rounded-2xl p-3 sm:p-4 space-y-3 shadow-xl">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+          <div
+            className="flex min-w-0 flex-1 flex-wrap gap-1 rounded-xl border border-[#ffffff10] bg-[#0A0A0A] p-1"
+            role="group"
+            aria-label="Posse do estoque"
+          >
+            <Link
+              href={`/cockpit/estoque/saldos?${qsBase({
+                aba: 'proprio',
+                visao,
+                ...skuParams,
+                ...(visao === 'por_local' ? { local_id } : {}),
+              })}`}
+              aria-current={aba === 'proprio' ? 'true' : undefined}
+              className={`inline-flex min-h-10 min-w-[9.5rem] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                aba === 'proprio'
+                  ? 'border border-[#2BAADF]/30 bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 text-[#2BAADF]'
+                  : 'border border-transparent text-gray-400 hover:bg-[#ffffff08] hover:text-white'
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0" />
+              Estoque próprio
+            </Link>
+            <Link
+              href={`/cockpit/estoque/saldos?${qsBase({
+                aba: 'terceiros',
+                visao,
+                ...skuParams,
+              })}`}
+              aria-current={aba === 'terceiros' ? 'true' : undefined}
+              className={`inline-flex min-h-10 min-w-[9.5rem] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                aba === 'terceiros'
+                  ? 'border border-[#2BAADF]/30 bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 text-[#2BAADF]'
+                  : 'border border-transparent text-gray-400 hover:bg-[#ffffff08] hover:text-white'
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5 shrink-0" />
+              Em poder de terceiros
+            </Link>
+          </div>
 
-            <div className="flex items-center gap-2 flex-1 max-w-lg">
-              <DebouncedSearchBox
-                initialQuery={q || ''}
-                placeholder="Filtrar produto..."
-                preserveParams={{
-                  aba,
-                  ...(aba === 'proprio' ? { visao } : {}),
-                  ...(aba === 'proprio' && visao === 'por_local' && local_id
-                    ? { local_id }
-                    : {}),
-                  ...(aba === 'proprio' && visao === 'por_local' && validadeFiltro
-                    ? { validade: validadeFiltro }
-                    : {}),
-                }}
-                className="relative flex-1 max-w-none"
-                inputClassName="w-full bg-[#0d1218] border border-[#ffffff10] rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500/50"
+          <div
+            className="flex min-w-0 flex-1 flex-wrap gap-1 rounded-xl border border-[#ffffff10] bg-[#0A0A0A] p-1"
+            role="group"
+            aria-label="Visualização do saldo"
+          >
+            <Link
+              href={`/cockpit/estoque/saldos?${qsBase({
+                aba,
+                visao: 'por_local',
+                ...skuParams,
+                ...(aba === 'proprio' ? { local_id } : {}),
+              })}`}
+              aria-current={visao === 'por_local' ? 'true' : undefined}
+              className={`inline-flex min-h-10 min-w-[9.5rem] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                visao === 'por_local'
+                  ? 'border border-[#2BAADF]/30 bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 text-[#2BAADF]'
+                  : 'border border-transparent text-gray-400 hover:bg-[#ffffff08] hover:text-white'
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0" />
+              Saldo por local
+            </Link>
+            <Link
+              href={`/cockpit/estoque/saldos?${qsBase({
+                aba,
+                visao: 'total',
+                ...skuParams,
+              })}`}
+              aria-current={visao === 'total' ? 'true' : undefined}
+              className={`inline-flex min-h-10 min-w-[9.5rem] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                visao === 'total'
+                  ? 'border border-[#2BAADF]/30 bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 text-[#2BAADF]'
+                  : 'border border-transparent text-gray-400 hover:bg-[#ffffff08] hover:text-white'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              Saldo da empresa
+            </Link>
+          </div>
+        </div>
+
+        <form
+          id="saldos-filtros"
+          method="get"
+          action="/cockpit/estoque/saldos"
+          className="border-t border-[#ffffff08] pt-3 space-y-3"
+        >
+          <input type="hidden" name="aba" value={aba} />
+          <input type="hidden" name="visao" value={visao} />
+          <div
+            className={`grid grid-cols-1 items-start gap-3 ${
+              aba === 'proprio' && visao === 'por_local'
+                ? 'xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]'
+                : 'sm:grid-cols-[minmax(0,1fr)_auto]'
+            }`}
+          >
+            <EstoqueBuscaCampo
+              empresaId={empresaId}
+              tipo="sku"
+              rotulo="Produto"
+              placeholder="Código oficial, código de barras ou descrição"
+              name="sku_id"
+              initialQuery={skuBusca}
+              initialItem={skuResolvido}
+              initialCandidatos={skuCandidatos}
+              initialAviso={avisoProduto}
+              erroInicial={erroProduto}
+              textoAttr="data-produto-texto"
+              criterio="sku"
+              hiddenAttr="data-sku-hidden"
+              eventoNome="produto"
+            />
+            {aba === 'proprio' && visao === 'por_local' && (
+              <EstoqueBuscaCampo
+                empresaId={empresaId}
+                tipo="local"
+                rotulo="Local"
+                placeholder="Todos os locais — código ou nome"
+                name="local_id"
+                initialItem={localSelecionado}
+                erroInicial={erroLocal}
+                textoAttr="data-local-texto"
+                criterio="local"
+                eventoNome="local"
               />
-              {aba === 'proprio' && visao === 'por_local' && (
-                <>
-                  <UrlFilterSelect
-                    name="local_id"
-                    value={local_id || ''}
-                    emptyLabel="Todos os depósitos"
-                    preserveParams={{
-                      aba,
-                      q,
-                      visao,
-                      ...(validadeFiltro ? { validade: validadeFiltro } : {}),
-                    }}
-                    options={(locais || []).map((l) => ({
-                      value: l.id,
-                      label: l.codigo,
-                    }))}
-                    className="bg-[#0d1218] border border-[#ffffff10] rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/50"
-                  />
-                  <UrlFilterSelect
-                    name="validade"
-                    value={validadeFiltro}
-                    emptyLabel="Toda validade"
-                    preserveParams={{
-                      aba,
-                      q,
-                      visao,
-                      ...(local_id ? { local_id } : {}),
-                    }}
-                    options={[
-                      { value: 'a_vencer', label: 'A vencer (30d)' },
-                      { value: 'vencido', label: 'Vencidos' },
-                    ]}
-                    className="bg-[#0d1218] border border-[#ffffff10] rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500/50"
-                  />
-                </>
+            )}
+            <div className="flex flex-wrap items-center gap-2 self-start pt-6">
+              <button
+                type="submit"
+                name="consultar"
+                value="1"
+                data-consultar="1"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#2BAADF]/30 bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 px-4 text-sm font-semibold text-[#2BAADF] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span
+                  data-spin
+                  className="hidden h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent"
+                  aria-hidden="true"
+                />
+                <span data-label>Consultar</span>
+              </button>
+              {filtrosAtivos && (
+                <Link
+                  href={`/cockpit/estoque/saldos?${qsBase({ aba, visao })}`}
+                  className="inline-flex min-h-11 items-center rounded-xl border border-[#ffffff15] px-4 text-sm font-medium text-gray-300 hover:bg-[#ffffff08] hover:text-white"
+                >
+                  Limpar filtros
+                </Link>
               )}
             </div>
           </div>
-
-          {aba === 'proprio' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-gray-600 px-1">
-                Como ver o saldo
-              </span>
-              <Link
-                href={`/cockpit/estoque/saldos?${qsBase({
-                  aba: 'proprio',
-                  visao: 'por_local',
-                  q,
-                  local_id,
-                  ...(validadeFiltro ? { validade: validadeFiltro } : {}),
-                })}`}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  visao === 'por_local'
-                    ? 'bg-[#2BAADF]/15 text-[#2BAADF] border border-[#2BAADF]/30'
-                    : 'text-gray-400 hover:text-white hover:bg-[#ffffff05] border border-transparent'
-                }`}
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                Saldo por depósito
-              </Link>
-              <Link
-                href={`/cockpit/estoque/saldos?${qsBase({
-                  aba: 'proprio',
-                  visao: 'total',
-                  q,
-                })}`}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  visao === 'total'
-                    ? 'bg-[#2BAADF]/15 text-[#2BAADF] border border-[#2BAADF]/30'
-                    : 'text-gray-400 hover:text-white hover:bg-[#ffffff05] border border-transparent'
-                }`}
-              >
-                <Layers className="h-3.5 w-3.5" />
-                Saldo da empresa
-              </Link>
-            </div>
-          )}
-        </div>
-
-        {/* Orientação da visão ativa */}
-        {aba === 'proprio' && (
-          <p className="text-xs text-gray-500 px-0.5">
-            {visao === 'total'
-              ? 'Posição consolidada da empresa (depósitos somados por produto).'
-              : local_id
-                ? 'Posição do depósito selecionado (saldo por produto/lote).'
-                : validadeFiltro === 'vencido'
-                  ? 'Saldos com lote vencido (validade anterior a hoje).'
-                  : validadeFiltro === 'a_vencer'
-                    ? 'Saldos com validade nos próximos 30 dias.'
-                    : 'Posição por depósito (saldo constante de cada produto/lote no local).'}
-          </p>
-        )}
+        </form>
+        <style>{`#saldos-filtros [data-invalid="1"]{border-color:#ef4444 !important}`}</style>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){var form=document.getElementById('saldos-filtros');if(!form)return;var btn=form.querySelector('[data-consultar]');function restaurar(){if(!btn)return;btn.removeAttribute('data-busy');btn.removeAttribute('aria-busy');btn.disabled=false;var spin=btn.querySelector('[data-spin]');var label=btn.querySelector('[data-label]');if(spin){spin.classList.add('hidden');spin.style.display='';}if(label)label.textContent='Consultar';}function limparLocal(){var local=form.querySelector('[data-local-texto]');var box=form.querySelector('[data-erro-for="local"]');if(local){local.removeAttribute('data-invalid');local.removeAttribute('aria-invalid');}if(box){box.textContent='';box.classList.add('hidden');}}function validar(){var aba=(form.querySelector('[name="aba"]')||{}).value||'proprio';var visao=(form.querySelector('[name="visao"]')||{}).value||'por_local';var textoEl=form.querySelector('[data-produto-texto]');var hidden=form.querySelector('input[data-sku-hidden]');var local=form.querySelector('[data-local-texto]');var localId=form.querySelector('input[name="local_id"]');var texto=textoEl&&textoEl.value.trim();var sku=hidden&&hidden.value;var locTxt=local&&local.value.trim();var loc=localId&&localId.value;if((textoEl&&textoEl.getAttribute('data-buscando')==='1')||(local&&local.getAttribute('data-buscando')==='1'))return false;limparLocal();var msgProd='';var msgLoc='';if(texto&&!sku){msgProd='Selecione um produto válido na lista de resultados.';}else if(aba==='proprio'&&visao!=='total'){if(locTxt&&!loc){msgLoc='Selecione um local válido na lista de resultados.';}else if(!sku&&!loc){msgProd='Informe um produto ou selecione um local específico.';msgLoc=msgProd;}}else if(!sku){msgProd='Informe um produto para consultar.';}form.dispatchEvent(new CustomEvent('saldos-criterio',{detail:{produto:msgProd,local:msgLoc}}));if(msgLoc&&local){local.setAttribute('data-invalid','1');local.setAttribute('aria-invalid','true');}var foco=msgProd?textoEl:(msgLoc?local:null);if(foco&&foco.focus)foco.focus();return !msgProd&&!msgLoc;}form.addEventListener('submit',function(ev){var sub=ev.submitter;if(!sub||sub.getAttribute('data-consultar')!=='1')return;if(sub.getAttribute('data-busy')==='1'){ev.preventDefault();return;}if(!validar()){ev.preventDefault();return;}ev.preventDefault();var marcar=form.querySelector('input[data-consultar-flag]');if(!marcar){marcar=document.createElement('input');marcar.type='hidden';marcar.name='consultar';marcar.setAttribute('data-consultar-flag','1');form.appendChild(marcar);}marcar.value='1';sub.setAttribute('data-busy','1');sub.setAttribute('aria-busy','true');sub.disabled=true;var spin=sub.querySelector('[data-spin]');var label=sub.querySelector('[data-label]');if(spin){spin.classList.remove('hidden');spin.style.display='inline-block';}if(label)label.textContent='Consultando saldos...';var href=location.href;var timer=setTimeout(function(){if(location.href===href)restaurar();},45000);window.addEventListener('pagehide',function(){clearTimeout(timer);},{once:true});requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(function(){try{HTMLFormElement.prototype.submit.call(form);}catch(e){clearTimeout(timer);restaurar();}},60);});});});window.addEventListener('pageshow',restaurar);})();`,
+          }}
+        />
 
         {aba === 'proprio' ? (
           visao === 'por_local' ? (
             <div className="space-y-3">
-              {gruposLocal.length === 0 ? (
+              {consultaErro ? (
+                <div className="p-8 text-center text-red-400 text-xs" role="alert">
+                  Erro ao consultar saldos: {consultaErro}
+                </div>
+              ) : motivoBloqueio === 'local_alheio' ? (
+                <div className="p-8 text-center text-amber-200 text-xs" role="status">
+                  Local não pertencente à empresa.
+                </div>
+              ) : motivoBloqueio === 'criterio' ? (
+                <div className="p-8 text-center text-amber-200 text-xs" role="status">
+                  Critério inválido. Informe um produto ou selecione um local específico.
+                </div>
+              ) : !consultarSaldo ? (
                 <div className="p-8 text-center text-gray-400 text-xs">
-                  Nenhum saldo neste filtro.
+                  {skuCandidatos.length > 0
+                    ? 'Escolha o produto. O saldo só é consultado depois do SKU selecionado.'
+                    : skuResolvido
+                      ? 'SKU selecionado. Clique em Consultar para ver o saldo.'
+                      : localDaEmpresa
+                        ? 'Local selecionado. Clique em Consultar para ver o saldo.'
+                        : 'Informe um produto ou selecione um local.'}
+                </div>
+              ) : gruposLocal.length === 0 ? (
+                <div className="p-8 text-center text-gray-400 text-xs">
+                  Nenhum saldo encontrado.
                 </div>
               ) : (
                 gruposLocal.map((g) => (
@@ -490,16 +604,26 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
                     key={g.localId || g.label}
                     className="rounded-xl border border-[#ffffff0a] overflow-hidden"
                   >
-                    <div className="flex items-center gap-2 px-4 py-3 bg-[#0e1319] border-b border-[#ffffff08]">
+                    <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-[#0e1319] border-b border-[#ffffff08]">
                       <MapPin className="h-4 w-4 text-emerald-400 shrink-0" />
-                      <span className="text-sm font-semibold text-white truncate">
+                      <span className="text-base font-semibold text-white break-words">
                         {g.label}
                       </span>
-                      <span className="text-[10px] text-gray-500 font-mono shrink-0">
+                      <span
+                        className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${
+                          g.temporario
+                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                            : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                        }`}
+                      >
+                        {g.temporario ? 'Temporário' : 'Definitivo'}
+                      </span>
+                      <span className="text-xs text-gray-500 font-mono">
                         {g.rows.length} produto(s)
                       </span>
                     </div>
-                    <table className="w-full text-left text-xs text-gray-300">
+                    <div className="overflow-x-auto">
+                    <table className="w-full min-w-[40rem] text-left text-sm text-gray-300">
                       <thead className="text-gray-500 uppercase tracking-wider text-[10px] border-b border-[#ffffff05]">
                         <tr>
                           <th className="py-2 px-4 font-medium">Produto</th>
@@ -530,12 +654,13 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
 
                           return (
                             <tr key={s.id} className="hover:bg-[#ffffff03] transition-colors">
-                              <td className="py-2.5 px-4">
-                                <span className="font-mono font-semibold text-white">
+                              <td className="py-3 px-4">
+                                <p className="font-mono text-sm font-semibold text-white">
                                   {s.cad_skus?.codigo}
-                                </span>
-                                <span className="text-gray-500 mx-1.5">·</span>
-                                <span className="text-gray-400">{s.cad_skus?.nome}</span>
+                                </p>
+                                <p className="text-sm text-gray-200 break-words">
+                                  {s.cad_skus?.nome}
+                                </p>
                               </td>
                               <td className="py-2.5 px-4 font-mono text-amber-300/90">
                                 {lote?.numero_lote || (
@@ -553,7 +678,7 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
                               >
                                 {formatValidadeBr(valIso)}
                               </td>
-                              <td className="py-2.5 px-4 text-right font-mono font-bold text-white">
+                              <td className="py-3 px-4 text-right font-mono text-base font-bold text-white whitespace-nowrap">
                                 {s.quantidade}{' '}
                                 <span className="text-gray-500 font-normal">
                                   {s.cad_skus?.unidade_estoque || 'UN'}
@@ -578,6 +703,7 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
                         })}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 ))
               )}
@@ -590,18 +716,27 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
             </div>
           ) : (
             <div>
-              {consolidadoErro && (
-                <div className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-400">
-                  {consolidadoErro}
+              {consultaErro ? (
+                <div className="p-8 text-center text-red-400 text-xs" role="alert">
+                  Erro ao consultar saldos: {consultaErro}
                 </div>
-              )}
-              {saldosConsolidados.length === 0 ? (
+              ) : motivoBloqueio === 'criterio' ? (
+                <div className="p-8 text-center text-amber-200 text-xs" role="status">
+                  Critério inválido. Informe um produto para consultar.
+                </div>
+              ) : !consultarSaldo ? (
                 <div className="p-8 text-center text-gray-400 text-xs">
-                  Nenhum saldo consolidado neste filtro.
+                  {skuResolvido
+                    ? 'SKU selecionado. Clique em Consultar para ver o saldo da empresa.'
+                    : 'Informe o produto pelo código oficial, código de barras ou descrição. O saldo não é carregado ao abrir a tela.'}
+                </div>
+              ) : saldosConsolidados.length === 0 ? (
+                <div className="p-8 text-center text-gray-400 text-xs">
+                  Nenhum saldo encontrado.
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-xl border border-[#ffffff0a]">
-                  <table className="w-full text-left text-xs text-gray-300">
+                <div className="overflow-x-auto rounded-xl border border-[#ffffff0a]">
+                  <table className="w-full min-w-[36rem] text-left text-sm text-gray-300">
                     <thead className="bg-[#0e1319] text-gray-500 uppercase tracking-wider text-[10px] border-b border-[#ffffff08]">
                       <tr>
                         <th className="py-3 px-4 font-medium">Produto</th>
@@ -617,13 +752,12 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
                         return (
                           <tr key={s.sku_id} className="hover:bg-[#ffffff03] transition-colors">
                             <td className="py-3 px-4">
-                              <span className="font-mono font-semibold text-white">
+                              <p className="font-mono text-sm font-semibold text-white">
                                 {s.sku_codigo}
-                              </span>
-                              <span className="text-gray-500 mx-1.5">·</span>
-                              <span className="text-gray-400">{s.sku_nome}</span>
+                              </p>
+                              <p className="text-sm text-gray-200 break-words">{s.sku_nome}</p>
                             </td>
-                            <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400 text-sm">
+                            <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400 text-base whitespace-nowrap">
                               {s.quantidade}{' '}
                               <span className="text-gray-500 font-normal text-xs">
                                 {s.unidade_estoque || 'UN'}
@@ -656,13 +790,27 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
           )
         ) : (
           <div>
-            {saldosTerceiros.length === 0 ? (
+            {consultaErro ? (
+              <div className="p-8 text-center text-red-400 text-xs" role="alert">
+                Erro ao consultar saldos: {consultaErro}
+              </div>
+            ) : motivoBloqueio === 'criterio' ? (
+              <div className="p-8 text-center text-amber-200 text-xs" role="status">
+                Critério inválido. Informe um produto para consultar.
+              </div>
+            ) : !consultarSaldo ? (
               <div className="p-8 text-center text-gray-400 text-xs">
-                Nenhum saldo em poder de terceiros.
+                {skuResolvido
+                  ? 'SKU selecionado. Clique em Consultar para ver o saldo em poder de terceiros.'
+                  : 'Informe o produto pelo código oficial, código de barras ou descrição. O saldo não é carregado ao abrir a tela.'}
+              </div>
+            ) : saldosTerceiros.length === 0 ? (
+              <div className="p-8 text-center text-gray-400 text-xs">
+                Nenhum saldo encontrado.
               </div>
             ) : (
-              <div className="overflow-hidden rounded-xl border border-[#ffffff0a]">
-                <table className="w-full text-left text-xs text-gray-300">
+              <div className="overflow-x-auto rounded-xl border border-[#ffffff0a]">
+                <table className="w-full min-w-[36rem] text-left text-sm text-gray-300">
                   <thead className="bg-[#0e1319] text-gray-500 uppercase tracking-wider text-[10px] border-b border-[#ffffff08]">
                     <tr>
                       <th className="py-3 px-4 font-medium">Terceiro</th>
@@ -675,11 +823,10 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
                       <tr key={idx}>
                         <td className="py-3 px-4 text-white">{st.crm_leads?.nome || '—'}</td>
                         <td className="py-3 px-4">
-                          <span className="font-mono text-white">{st.cad_skus?.codigo}</span>
-                          <span className="text-gray-500 mx-1">·</span>
-                          <span className="text-gray-400">{st.cad_skus?.nome}</span>
+                          <p className="font-mono text-sm font-semibold text-white">{st.cad_skus?.codigo}</p>
+                          <p className="text-sm text-gray-200 break-words">{st.cad_skus?.nome}</p>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-purple-400">
+                        <td className="py-3 px-4 text-right font-mono text-base font-bold text-purple-400 whitespace-nowrap">
                           {st.quantidade} {st.cad_skus?.unidade_estoque || 'UN'}
                         </td>
                       </tr>

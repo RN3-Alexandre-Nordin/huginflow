@@ -34,20 +34,24 @@ import {
 
 interface Props {
   adapters: PlanilhaAdapterMeta[]
+  /** est_config.req_planilha_adapter já validado na página */
+  adapterPadrao?: string
   /** est_config.req_planilha_auto_atender — recebe + baixa na efetivação */
   planilhaAutoAtender?: boolean
 }
 
 export default function ImportRequisicaoPlanilhaForm({
   adapters,
+  adapterPadrao = 'hugin_padrao',
   planilhaAutoAtender = false,
 }: Props) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [cadastrandoChave, setCadastrandoChave] = useState<string | null>(null)
 
-  const defaultAdapter = adapters[0]?.codigo || 'hugin_padrao'
-  const [adapter, setAdapter] = useState(defaultAdapter)
+  const inicial =
+    adapters.some((a) => a.codigo === adapterPadrao) ? adapterPadrao : 'hugin_padrao'
+  const [adapter, setAdapter] = useState(inicial)
   const [csvRaw, setCsvRaw] = useState('')
   const [fileName, setFileName] = useState('')
   const [grupos, setGrupos] = useState<RequisicaoPlanilhaGrupoPreview[]>([])

@@ -14,6 +14,8 @@ import {
 } from 'lucide-react'
 import LotePicker, { type AlocacaoLoteFefo } from '@/components/estoque/LotePicker'
 import CampoSerie from '@/components/estoque/CampoSerie'
+import { localEfetivoAtendimento } from '@/lib/estoque/local-atendimento'
+import ImprimirRequisicaoButton from './ImprimirRequisicaoButton'
 import {
   atenderRequisicaoAction,
   transicionarStatusRequisicaoAction,
@@ -32,6 +34,8 @@ export type ItemAtendimentoUi = {
   quantidade_pendente: number
   status_item: string
   local_id: string | null
+  local_codigo?: string | null
+  local_temporario?: boolean
   controla_lote?: boolean
   controla_serie?: boolean
 }
@@ -82,39 +86,44 @@ export default function AtendimentoPanel({
     [itens]
   )
 
-  const saldoNoLocal = useMemo(() => {
+  const saldoNoLocalEfetivo = useMemo(() => {
     const map: Record<string, number> = {}
     for (const s of saldos) {
-      if (s.local_id === localBaixaId) {
-        map[s.sku_id] = (map[s.sku_id] || 0) + Number(s.quantidade)
-      }
+      const chave = `${s.sku_id}:${s.local_id}`
+      map[chave] = (map[chave] || 0) + Number(s.quantidade)
     }
-    return map
+    return (skuId: string | null, localItemId: string | null) => {
+      if (!skuId) return 0
+      const localId = localEfetivoAtendimento(localItemId, localBaixaId)
+      return map[`${skuId}:${localId}`] || 0
+    }
   }, [saldos, localBaixaId])
 
   const [qtds, setQtds] = useState<Record<string, string>>({})
 
   const qtdsSeedKey = useMemo(
     () =>
-      `${localBaixaId}|${itens
-        .map((i) => `${i.id}:${i.quantidade_pendente}:${i.status_item}`)
-        .join('|')}|${Object.entries(saldoNoLocal)
-        .map(([k, v]) => `${k}=${v}`)
-        .join('|')}`,
-    [localBaixaId, itens, saldoNoLocal]
+      itens
+        .map((i) => {
+          const localId = localEfetivoAtendimento(i.local_id, localBaixaId)
+          const saldo = i.sku_id ? saldoNoLocalEfetivo(i.sku_id, i.local_id) : 0
+          return `${i.id}:${i.quantidade_pendente}:${i.status_item}:${localId}:${saldo}`
+        })
+        .join('|'),
+    [localBaixaId, itens, saldoNoLocalEfetivo]
   )
 
   useEffect(() => {
     const next: Record<string, string> = {}
     for (const it of itens) {
       if (Number(it.quantidade_pendente) <= 0 || it.status_item === 'pulado' || it.aguardando_sku || !it.sku_id) continue
-      const saldo = saldoNoLocal[it.sku_id] || 0
+      const saldo = it.sku_id ? saldoNoLocalEfetivo(it.sku_id, it.local_id) : 0
       const max = Math.min(Number(it.quantidade_pendente), Math.max(0, saldo))
       next[it.id] = String(max)
     }
     setQtds(next)
     setAlocacoesPorItem({})
-  }, [qtdsSeedKey, itens, saldoNoLocal])
+  }, [qtdsSeedKey, itens, saldoNoLocalEfetivo])
 
   function handleTransition(
     novoStatus: 'pendente_aprovacao' | 'aprovada' | 'rejeitada' | 'cancelada'
@@ -134,7 +143,7 @@ export default function AtendimentoPanel({
   function handleAtender() {
     setFeedback(null)
     const itensAtender = pendentes
-      .filter((it) => !it.aguardando_sku)
+      .filter((it) => !it.aguardando_sku && !it.local_temporario)
       .map((it) => ({
         item_id: it.id,
         quantidade: parseFloat((qtds[it.id] || '0').replace(',', '.')),
@@ -144,10 +153,12 @@ export default function AtendimentoPanel({
       .filter((i) => Number.isFinite(i.quantidade) && i.quantidade > 0)
 
     if (itensAtender.length === 0) {
+      const temLocalTemporario = pendentes.some((it) => it.local_temporario)
       setFeedback({
         tipo: 'erro',
-        texto:
-          'Informe a quantidade a atender em pelo menos um item (maior que zero e dentro do saldo do local).',
+        texto: temLocalTemporario
+          ? 'Locais temporários não podem ser utilizados para atendimento de requisições.'
+          : 'Informe a quantidade a atender em pelo menos um item (maior que zero e dentro do saldo do local).',
       })
       return
     }
@@ -277,6 +288,7 @@ export default function AtendimentoPanel({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
+              <ImprimirRequisicaoButton requisicaoId={requisicaoId} status={status} />
               {status === 'rascunho' && (
                 <button
                   type="button"
@@ -362,6 +374,11 @@ export default function AtendimentoPanel({
 
         {podeAtenderAgora && (
           <div className="border-t border-[#ffffff08]">
+            {pendentes.some((it) => it.local_temporario) && (
+              <div className="border-b border-amber-500/20 bg-amber-500/10 px-5 py-3 text-[11px] leading-snug text-amber-300">
+                Há item vinculado a local temporário. O atendimento nesse local está bloqueado e o vínculo não foi alterado.
+              </div>
+            )}
             <div className="flex flex-col gap-1 border-b border-[#ffffff08] bg-[#0A0A0A]/60 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs font-semibold text-white">Atendimento deste ciclo</p>
@@ -385,7 +402,9 @@ export default function AtendimentoPanel({
 
             <ul className="divide-y divide-[#ffffff06]">
               {pendentes.map((it) => {
-                const saldo = it.sku_id ? saldoNoLocal[it.sku_id] || 0 : 0
+                const localEfetivoId = localEfetivoAtendimento(it.local_id, localBaixaId)
+                const localIncompativel = Boolean(it.local_id && it.local_temporario)
+                const saldo = !localIncompativel && it.sku_id ? saldoNoLocalEfetivo(it.sku_id, it.local_id) : 0
                 const max = Math.min(Number(it.quantidade_pendente), Math.max(0, saldo))
                 const semSaldo = saldo <= 0
                 const parcialSaldo = !semSaldo && saldo < Number(it.quantidade_pendente)
@@ -406,6 +425,12 @@ export default function AtendimentoPanel({
                           )}
                         </p>
                         <p className="truncate text-[11px] text-gray-500">{it.sku_nome}</p>
+                        {localIncompativel && (
+                          <p className="mt-1 text-[11px] leading-snug text-amber-300">
+                            Local {it.local_codigo || 'vinculado'} é temporário e não pode atender esta requisição.
+                            O vínculo permanece como está.
+                          </p>
+                        )}
                         {it.aguardando_sku && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-2">
                             <Link
@@ -493,7 +518,13 @@ export default function AtendimentoPanel({
                         )}
                       </div>
 
-                      {!it.aguardando_sku && semSaldo && (
+                      {!it.aguardando_sku && localIncompativel && (
+                        <p className="col-span-full flex items-center gap-1.5 text-[10px] text-amber-300 md:col-span-1 md:col-start-4 md:justify-end">
+                          <AlertTriangle className="h-3 w-3" />
+                          Local temporário incompatível
+                        </p>
+                      )}
+                      {!it.aguardando_sku && !localIncompativel && semSaldo && (
                         <p className="col-span-full flex items-center gap-1.5 text-[10px] text-red-400/90 md:col-span-1 md:col-start-4 md:justify-end">
                           <AlertTriangle className="h-3 w-3" />
                           Sem saldo neste local
@@ -506,11 +537,11 @@ export default function AtendimentoPanel({
                       )}
                     </div>
 
-                    {controlaSerie && it.sku_id && localBaixaId && (
+                    {controlaSerie && !localIncompativel && it.sku_id && localEfetivoId && (
                       <div className="px-1">
                         <CampoSerie
                           skuId={it.sku_id}
-                          localId={it.local_id || localBaixaId}
+                          localId={localEfetivoId}
                           varios
                           selecionadas={seriesPorItem[it.id] || []}
                           onToggle={(serieId, marcado) =>
@@ -526,15 +557,16 @@ export default function AtendimentoPanel({
                       </div>
                     )}
                     {controlaLote &&
+                      !localIncompativel &&
                       it.sku_id &&
                       empresaId &&
-                      localBaixaId &&
+                      localEfetivoId &&
                       Number.isFinite(qtdNum) &&
                       qtdNum > 0 && (
                         <LotePicker
                           empresaId={empresaId}
                           skuId={it.sku_id}
-                          localId={localBaixaId}
+                          localId={localEfetivoId}
                           quantidade={qtdNum}
                           value={alocacoesPorItem[it.id] || []}
                           onChange={(alocacoes) =>
