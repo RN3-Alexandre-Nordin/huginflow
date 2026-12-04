@@ -3,9 +3,18 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { normalizarCodigoCaixa } from '@/lib/compras/caixas-atlas.mjs'
 import { abrirCaixa, buscarCaixa, cancelarCaixa } from './actions'
 
 type Caixa = { id: string; codigo: string; status: string }
+
+type Composicao = {
+  codigo: string
+  status: string
+  pedidoNumero: string
+  fornecedor: string
+  itens: { sku: string; descricao: string; quantidade: number | null }[]
+}
 
 const STATUS: Record<string, string> = {
   aberta: 'Aberta',
@@ -17,10 +26,14 @@ export default function CaixasPainel({
   pedidoId,
   caixas,
   podeConferir,
+  caixaDestacada = '',
+  composicao = null,
 }: {
   pedidoId: string
   caixas: Caixa[]
   podeConferir: boolean
+  caixaDestacada?: string
+  composicao?: Composicao | null
 }) {
   const router = useRouter()
   const [codigo, setCodigo] = useState('')
@@ -43,7 +56,7 @@ export default function CaixasPainel({
     event.preventDefault()
     setErro(null)
     start(async () => {
-      const res = await buscarCaixa(codigo)
+      const res = await buscarCaixa(normalizarCodigoCaixa(codigo))
       if (res.error || !res.id || !res.pedidoId) {
         setErro(res.error || 'Caixa não encontrada.')
         return
@@ -104,7 +117,12 @@ export default function CaixasPainel({
           </thead>
           <tbody>
             {caixas.map((caixa) => (
-              <tr key={caixa.id} className="border-t border-[#ffffff08]">
+              <tr
+                key={caixa.id}
+                className={`border-t border-[#ffffff08] ${
+                  caixa.id === caixaDestacada ? 'bg-[#2BAADF]/15' : ''
+                }`}
+              >
                 <td className="px-4 py-2 font-mono text-[#2BAADF]">{caixa.codigo}</td>
                 <td className="px-4 py-2 text-gray-300">{STATUS[caixa.status] || caixa.status}</td>
                 <td className="px-4 py-2 text-right">
@@ -141,6 +159,56 @@ export default function CaixasPainel({
           </tbody>
         </table>
       </div>
+      {composicao ? (
+        <div className="space-y-3 rounded-2xl border border-[#ffffff0a] bg-[#111111] p-4">
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-widest text-gray-600">
+              Composição prevista
+            </p>
+            <p className="mt-1 text-sm text-white">
+              Pedido {composicao.pedidoNumero} · {composicao.fornecedor}
+            </p>
+            <p className="font-mono text-sm text-[#2BAADF]">
+              {composicao.codigo} · {STATUS[composicao.status] || composicao.status}
+            </p>
+          </div>
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs uppercase tracking-wide text-gray-500">
+              <tr>
+                <th className="py-1">SKU</th>
+                <th className="py-1">Descrição</th>
+                <th className="py-1 text-right">Qtd prevista</th>
+              </tr>
+            </thead>
+            <tbody>
+              {composicao.itens.map((item) => (
+                <tr key={`${item.sku}-${item.descricao}`} className="border-t border-[#ffffff08]">
+                  <td className="py-2 font-mono text-[#2BAADF]">{item.sku}</td>
+                  <td className="py-2 text-gray-300">{item.descricao}</td>
+                  <td className="py-2 text-right text-gray-300">
+                    {item.quantidade == null ? 'Não informada' : item.quantidade}
+                  </td>
+                </tr>
+              ))}
+              {!composicao.itens.length ? (
+                <tr>
+                  <td colSpan={3} className="py-4 text-sm text-gray-500">
+                    Nenhum SKU previsto nesta caixa.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-widest text-gray-600">
+              Leituras realizadas
+            </p>
+            <p className="mt-1 text-sm text-gray-500">
+              Nenhuma leitura individual nesta etapa.
+            </p>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

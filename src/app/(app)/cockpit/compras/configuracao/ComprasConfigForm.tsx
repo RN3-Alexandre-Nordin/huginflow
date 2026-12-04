@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { MODELOS_PLANILHA_PEDIDO } from '@/lib/compras/planilha-pedido-modelos'
 import { salvarConfigCompras } from '../actions'
 
 type Grupo = { id: string; nome: string }
@@ -21,6 +22,11 @@ const SECTIONS = [
     label: 'Discrepância',
     hint: 'Percentual do valor que libera a nota ou suspende',
   },
+  {
+    id: 'planilha',
+    label: 'Planilha',
+    hint: 'Layout usado na importação de pedidos',
+  },
 ] as const
 
 const inputClass =
@@ -29,10 +35,12 @@ const inputClass =
 export default function ComprasConfigForm({
   grupos,
   locais,
+  fornecedores,
   config,
 }: {
   grupos: Grupo[]
   locais: { id: string; codigo: string; nome: string }[]
+  fornecedores: { id: string; nome: string }[]
   config: {
     aprovacao_ativa: boolean
     nivel1_grupo_id: string | null
@@ -42,18 +50,23 @@ export default function ComprasConfigForm({
     recebimento_por_caixa: boolean
     caixa_proximo: number
     recebimento_importados: boolean
+    fornecedor_importacao_id?: string | null
     importados_limpeza: string
     importados_agenda: string | null
     impressora_etiqueta: string
     local_entrada_id: string | null
     discrepancia_valor_pct: number | null
     discrepancia_grupo_id: string | null
+    planilha_pedido_modelo?: string | null
   } | null
 }) {
   const [aba, setAba] = useState<(typeof SECTIONS)[number]['id']>('alcada')
   const [porCaixa, setPorCaixa] = useState(config?.recebimento_por_caixa ?? false)
   const [importados, setImportados] = useState(config?.recebimento_importados ?? false)
   const [limpeza, setLimpeza] = useState(config?.importados_limpeza || 'baixa_manual')
+  const [modeloPlanilha, setModeloPlanilha] = useState(
+    config?.planilha_pedido_modelo || 'hugin_padrao',
+  )
   const [erro, setErro] = useState<string | null>(null)
   const [ok, setOk] = useState(false)
   const [pending, start] = useTransition()
@@ -77,7 +90,7 @@ export default function ComprasConfigForm({
         <p className="mb-2 px-1 text-[10px] font-black uppercase tracking-widest text-gray-600">
           Seções
         </p>
-        <nav className="grid grid-cols-1 gap-1.5 sm:grid-cols-3" role="tablist">
+        <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="tablist">
           {SECTIONS.map((item) => {
             const active = aba === item.id
             return (
@@ -203,8 +216,33 @@ export default function ComprasConfigForm({
         </label>
         <p className="text-xs text-gray-500">
           A planilha grava o código do fornecedor. A doca lê esse código na caixa. O recebimento
-          comum e a caixa CX continuam disponíveis.
+          comum e a caixa CX continuam disponíveis. O fornecedor da importação é o cadastrado abaixo,
+          desta empresa.
         </p>
+        {importados ? (
+          <label className="block text-sm text-gray-300">
+            Fornecedor da importação
+            <select
+              name="fornecedor_importacao_id"
+              defaultValue={config?.fornecedor_importacao_id || ''}
+              className={inputClass}
+              required
+            >
+              <option value="">Selecione</option>
+              {fornecedores.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <input
+            type="hidden"
+            name="fornecedor_importacao_id"
+            value={config?.fornecedor_importacao_id || ''}
+          />
+        )}
         {importados ? (
           <div className="space-y-3">
             <label className="block text-sm text-gray-300">
@@ -292,6 +330,31 @@ export default function ComprasConfigForm({
               </option>
             ))}
           </select>
+        </label>
+      </div>
+      <div className={aba === 'planilha' ? 'min-h-[16rem] space-y-4 p-5' : 'hidden'} role="tabpanel">
+        <p className="text-xs text-gray-500">
+          Cada empresa usa um layout. A importação de pedidos lê esta escolha e não pede o modelo de
+          novo. Layouts novos entram nesta lista, sem linha extra no cadastro de addons da empresa.
+        </p>
+        <label className="block text-sm text-gray-300">
+          Modelo da planilha de pedidos
+          <select
+            name="planilha_pedido_modelo"
+            value={modeloPlanilha}
+            onChange={(e) => setModeloPlanilha(e.target.value)}
+            className={inputClass}
+          >
+            {MODELOS_PLANILHA_PEDIDO.map((modelo) => (
+              <option key={modelo.codigo} value={modelo.codigo}>
+                {modelo.label} — {modelo.hint}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-[11px] text-gray-500">
+            {MODELOS_PLANILHA_PEDIDO.find((m) => m.codigo === modeloPlanilha)?.hint ||
+              MODELOS_PLANILHA_PEDIDO[0].hint}
+          </span>
         </label>
       </div>
       <div className="px-5 pb-2">

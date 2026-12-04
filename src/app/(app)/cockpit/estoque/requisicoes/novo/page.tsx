@@ -65,17 +65,16 @@ export default async function NovaRequisicaoPage() {
   const { data: skus } = await skusQuery
 
   // 3. Carrega Locais de Estoque (sem TERCEIROS — só operação própria)
-  let locaisQuery = supabase
+  const locaisQuery = supabase
     .from('cad_locais_estoque')
     .select('id, codigo, nome')
+    .eq('empresa_id', empresaId)
     .eq('ativo', true)
+    .eq('temporario', false)
     .eq('eh_terceiros', false)
     .order('eh_principal', { ascending: false })
     .order('codigo')
 
-  if (!isSuperAdmin) {
-    locaisQuery = locaisQuery.eq('empresa_id', empresaId)
-  }
   const { data: locais } = await locaisQuery
 
   const { data: config } = await supabase

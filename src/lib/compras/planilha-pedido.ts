@@ -1,4 +1,9 @@
-export { parsePedidoCsv } from './planilha-pedido.mjs'
+export {
+  agruparLinhasPedido,
+  filtrarEmbarquesAtlasJaImportados,
+  parsePedidoAtlasLinhas,
+  parsePedidoCsv,
+} from './planilha-pedido.mjs'
 
 export type LinhaPedidoPlanilha = {
   linha: number
@@ -11,4 +16,8 @@ export type LinhaPedidoPlanilha = {
   unidade: string
   preco: number
   codigoFornecedor: string
+  descricao?: string
+  planta?: string
+  binOrigem?: string
+  localOrigem?: string
 }

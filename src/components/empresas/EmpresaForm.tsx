@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import {
   Building2,
@@ -41,7 +41,14 @@ import type {
   EmpresaAddonUpdateInput,
 } from '@/lib/addons/entitlements'
 import { updateEmpresaAddons } from '@/app/(app)/cockpit/empresas/addon-actions'
+import EmpresaLogoField from '@/components/empresas/EmpresaLogoField'
 import { parseMoneyInput } from '@/lib/finance/format'
+import {
+  fieldForServerMessage,
+  sectionOfField,
+  validateEmpresaCadastro,
+  type EmpresaFieldIssue,
+} from '@/lib/empresas/form-validation'
 
 import {
   type EmpresaFormSectionId,
@@ -91,18 +98,36 @@ function Field({
   required,
   children,
   className = '',
+  field,
+  error,
 }: {
   label: string
   required?: boolean
   children: React.ReactNode
   className?: string
+  field?: string
+  error?: string
 }) {
+  const errorId = field && error ? `${field}-error` : undefined
   return (
     <div className={`flex flex-col gap-1.5 ${className}`}>
       <label className="text-xs font-semibold text-gray-400 uppercase tracking-wide">
         {label} {required && <span className="text-[#2BAADF]">*</span>}
       </label>
-      {children}
+      <div
+        className={
+          error
+            ? '[&_input]:border-red-500 [&_select]:border-red-500 [&_textarea]:border-red-500 [&_input]:focus:border-red-500 [&_select]:focus:border-red-500 [&_textarea]:focus:border-red-500'
+            : ''
+        }
+      >
+        {children}
+      </div>
+      {error && (
+        <p id={errorId} role="alert" className="text-xs font-medium text-red-400">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
@@ -180,8 +205,11 @@ interface EmpresaFormProps {
   empresa?: EmpresaRecord | null
   addonLines?: EmpresaAddonLine[]
   canEditAddons?: boolean
+  logoUrl?: string | null
+  logoWarning?: string | null
   cancelHref?: string
-  action: (formData: FormData) => Promise<{ error?: string } | void>
+  action: (formData: FormData) => Promise<{ error?: string; success?: string } | void>
+  saveLogoAction?: (formData: FormData) => Promise<{ error?: string; success?: string; logoUrl?: string | null; warning?: string | null }>
   deleteAction?: () => Promise<{ error?: string } | void>
   toggleStatusAction?: (novoStatus: boolean) => Promise<{ error?: string } | void>
 }
@@ -191,14 +219,23 @@ export default function EmpresaForm({
   empresa,
   addonLines = [],
   canEditAddons = false,
+  logoUrl = null,
+  logoWarning = null,
   cancelHref = '/cockpit/empresas',
   action,
+  saveLogoAction,
   deleteAction,
   toggleStatusAction,
 }: EmpresaFormProps) {
+  const logoFileRef = useRef<File | null>(null)
+  const formRef = useRef<HTMLFormElement>(null)
   const [section, setSection] = useState<EmpresaFormSectionId>('corporativo')
   const [isPending, startTransition] = useTransition()
+  const [isSaving, setIsSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [formSuccess, setFormSuccess] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<EmpresaFieldIssue[]>([])
+  const [focusField, setFocusField] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
   // Status de Contrato / Acesso
@@ -231,6 +268,50 @@ export default function EmpresaForm({
   const sectionMeta = useMemo(() => {
     return EMPRESA_FORM_SECTIONS.find((s) => s.id === section)!
   }, [section])
+
+  const issuesBySection = useMemo(() => {
+    const grouped = new Map<EmpresaFormSectionId, EmpresaFieldIssue[]>()
+    for (const issue of fieldErrors) {
+      const list = grouped.get(issue.section) ?? []
+      list.push(issue)
+      grouped.set(issue.section, list)
+    }
+    return grouped
+  }, [fieldErrors])
+
+  const messageOf = (field: string) => fieldErrors.find((issue) => issue.field === field)?.message
+
+  const openField = (field: string, targetSection: EmpresaFormSectionId) => {
+    setSection(targetSection)
+    setFocusField(field)
+  }
+
+  useEffect(() => {
+    const form = formRef.current
+    if (!form) return
+    const invalid = new Set(fieldErrors.map((issue) => issue.field))
+    form.querySelectorAll<HTMLElement>('[name]').forEach((el) => {
+      const name = el.getAttribute('name')
+      if (!name) return
+      if (invalid.has(name)) {
+        el.setAttribute('aria-invalid', 'true')
+        el.setAttribute('aria-describedby', `${name}-error`)
+      } else if (el.getAttribute('aria-describedby') === `${name}-error`) {
+        el.removeAttribute('aria-invalid')
+        el.removeAttribute('aria-describedby')
+      }
+    })
+  }, [fieldErrors, section])
+
+  useEffect(() => {
+    if (!focusField) return
+    const frame = requestAnimationFrame(() => {
+      const el = formRef.current?.querySelector<HTMLElement>(`[name="${focusField}"]`)
+      el?.focus()
+      setFocusField(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusField, section])
 
   const handleCnpjChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
@@ -326,20 +407,42 @@ export default function EmpresaForm({
     })
   }
 
-  const handleSubmit = (formData: FormData) => {
+  const handleSubmit = async (formData: FormData) => {
+    if (mode === 'create' && logoFileRef.current) formData.set('logo', logoFileRef.current)
     setFormError(null)
-    startTransition(async () => {
-      try {
-        const result = await action(formData)
-        if (result && 'error' in result && result.error) {
-          setFormError(result.error)
+    setFormSuccess(null)
+    setIsSaving(true)
+    try {
+      const result = await action(formData)
+      if (result && 'error' in result && result.error) {
+        setFormError(result.error)
+        const field = fieldForServerMessage(result.error)
+        const target = field ? sectionOfField(field) : null
+        if (field && target) {
+          setFieldErrors([{ field, section: target, summary: result.error, message: result.error }])
+          openField(field, target)
         }
-      } catch (err: any) {
-        // Redirecionamentos do Next.js disparam NEXT_REDIRECT (não devem ser tratados como erro)
-        if (err?.message?.includes('NEXT_REDIRECT')) throw err
-        setFormError(err?.message ?? 'Erro inesperado ao salvar empresa.')
+        return
       }
-    })
+      if (result && 'success' in result && result.success) {
+        setFieldErrors([])
+        setFormSuccess(result.success)
+      }
+    } catch (err: unknown) {
+      const digest =
+        typeof err === 'object' && err && 'digest' in err ? String((err as { digest?: unknown }).digest ?? '') : ''
+      if (digest.startsWith('NEXT_REDIRECT') || (err instanceof Error && err.message.includes('NEXT_REDIRECT'))) {
+        throw err
+      }
+      const message = err instanceof Error ? err.message : ''
+      setFormError(
+        message.includes('Server Action') || message.includes('older or newer')
+          ? 'A página está desatualizada. Recarregue-a e tente salvar novamente.'
+          : message || 'Não foi possível salvar a empresa.',
+      )
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const resolvedDefaultModel =
@@ -348,7 +451,31 @@ export default function EmpresaForm({
       : DEFAULT_AI_MODEL
 
   return (
-    <form action={handleSubmit} className="relative">
+    <form
+      ref={formRef}
+      noValidate
+      className="relative"
+      onInput={(event) => {
+        const target = event.target
+        if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) return
+        if (!target.name) return
+        setFieldErrors((current) => current.filter((issue) => issue.field !== target.name))
+      }}
+      onSubmit={(event) => {
+        event.preventDefault()
+        const formData = new FormData(event.currentTarget)
+        const issues = validateEmpresaCadastro(formData)
+        if (issues.length > 0) {
+          setFormSuccess(null)
+          setFormError(null)
+          setFieldErrors(issues)
+          openField(issues[0].field, issues[0].section)
+          return
+        }
+        setFieldErrors([])
+        void handleSubmit(formData)
+      }}
+    >
       {canEditAddons && (
         <input
           type="hidden"
@@ -356,16 +483,55 @@ export default function EmpresaForm({
           value={JSON.stringify(draftsToPayload(drafts))}
         />
       )}
-      {isPending && (
+      {(isPending || isSaving) && (
         <div className="absolute inset-0 z-50 flex items-center justify-center rounded-2xl bg-black/40 backdrop-blur-[2px]">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#2BAADF]/20 border-t-[#2BAADF]" />
         </div>
       )}
 
+      {formSuccess && (
+        <div className="mb-4 flex items-center gap-3 rounded-xl border border-[#80B828]/30 bg-[#80B828]/10 p-4 text-sm text-[#80B828]" role="status">
+          <CheckCircle2 className="h-5 w-5 shrink-0" />
+          <p className="font-medium">{formSuccess}</p>
+        </div>
+      )}
+
       {formError && (
-        <div className="mb-4 flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
+        <div className="mb-4 flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400" role="alert">
           <AlertCircle className="h-5 w-5 shrink-0" />
           <p className="font-medium">{formError}</p>
+        </div>
+      )}
+
+      {fieldErrors.length > 0 && (
+        <div className="mb-4 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300" role="alert">
+          <p className="font-semibold text-red-400">Não foi possível salvar as alterações.</p>
+          <p className="mt-1 text-red-300/90">Existem campos obrigatórios ou inválidos que precisam ser corrigidos.</p>
+          <div className="mt-3 space-y-3">
+            {EMPRESA_FORM_SECTIONS.filter((item) => issuesBySection.has(item.id)).map((item) => {
+              const issues = issuesBySection.get(item.id) ?? []
+              return (
+                <div key={item.id}>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-red-300">
+                    {item.label} — {issues.length} {issues.length === 1 ? 'pendência' : 'pendências'}
+                  </p>
+                  <ul className="mt-1 space-y-1">
+                    {issues.map((issue) => (
+                      <li key={issue.field}>
+                        <button
+                          type="button"
+                          className="text-left text-sm text-red-200 underline-offset-2 hover:underline"
+                          onClick={() => openField(issue.field, issue.section)}
+                        >
+                          {issue.summary}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -376,12 +542,13 @@ export default function EmpresaForm({
             Seções
           </p>
           <nav
-            className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6"
+            className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7"
             role="tablist"
             aria-label="Seções do Cadastro de Empresa"
           >
             {EMPRESA_FORM_SECTIONS.map((item) => {
               const active = item.id === section
+              const pendingCount = issuesBySection.get(item.id)?.length ?? 0
               return (
                 <button
                   key={item.id}
@@ -390,13 +557,18 @@ export default function EmpresaForm({
                   aria-selected={active}
                   onClick={() => setSection(item.id)}
                   className={`rounded-xl px-2.5 py-2.5 text-left transition-all ${
-                    active
-                      ? 'bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 text-[#2BAADF] border border-[#2BAADF]/25'
-                      : 'text-gray-400 hover:bg-[#ffffff08] hover:text-white border border-transparent'
+                    pendingCount > 0
+                      ? active
+                        ? 'border border-red-500/40 bg-red-500/10 text-red-300'
+                        : 'border border-red-500/25 text-red-300 hover:bg-red-500/10'
+                      : active
+                        ? 'bg-gradient-to-r from-[#2BAADF]/20 to-[#2BAADF]/5 text-[#2BAADF] border border-[#2BAADF]/25'
+                        : 'text-gray-400 hover:bg-[#ffffff08] hover:text-white border border-transparent'
                   }`}
                 >
                   <span className="block text-sm font-semibold tracking-tight leading-tight">
                     {item.label}
+                    {pendingCount > 0 ? ` (${pendingCount})` : ''}
                   </span>
                   <span className="mt-0.5 block text-[10px] leading-snug text-gray-500 line-clamp-2">
                     {item.hint}
@@ -536,7 +708,7 @@ export default function EmpresaForm({
                 />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Field label="Razão Social" required className="md:col-span-2">
+                  <Field label="Razão Social" required field="nome" error={messageOf('nome')} className="md:col-span-2">
                     <input
                       type="text"
                       name="nome"
@@ -547,7 +719,7 @@ export default function EmpresaForm({
                     />
                   </Field>
 
-                  <Field label="Tipo Societário" required>
+                  <Field label="Tipo Societário" required field="tipo_societario" error={messageOf('tipo_societario')}>
                     <select
                       name="tipo_societario"
                       required
@@ -565,7 +737,7 @@ export default function EmpresaForm({
                     </select>
                   </Field>
 
-                  <Field label="CNPJ" required>
+                  <Field label="CNPJ" required field="cnpj" error={messageOf('cnpj')}>
                     <div className="relative">
                       <input
                         type="text"
@@ -619,6 +791,23 @@ export default function EmpresaForm({
                 ABA 2: CONTATO & SEDE
             ══════════════════════════════════════════════════════════════ */}
             <div
+              className={section === 'identidade' ? 'space-y-6 animate-in fade-in duration-200' : 'hidden'}
+              role="tabpanel"
+            >
+              {logoWarning && (
+                <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-300">
+                  {logoWarning}
+                </div>
+              )}
+              <EmpresaLogoField
+                initialUrl={logoUrl}
+                saveAction={mode === 'edit' ? saveLogoAction : undefined}
+                disabled={isPending || isSaving}
+                onFileChange={(file) => { logoFileRef.current = file }}
+              />
+            </div>
+
+            <div
               className={section === 'contato' ? 'space-y-6 animate-in fade-in duration-200' : 'hidden'}
               role="tabpanel"
             >
@@ -631,7 +820,7 @@ export default function EmpresaForm({
                 />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Field label="E-mail Corporativo">
+                  <Field label="E-mail Corporativo" field="email" error={messageOf('email')}>
                     <div className="relative">
                       <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -644,7 +833,7 @@ export default function EmpresaForm({
                     </div>
                   </Field>
 
-                  <Field label="Telefone Geral" required>
+                  <Field label="Telefone Geral" required field="telefone" error={messageOf('telefone')}>
                     <div className="relative">
                       <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -683,7 +872,7 @@ export default function EmpresaForm({
                 />
 
                 <div>
-                  <Field label="Endereço Completo" required>
+                  <Field label="Endereço Completo" required field="endereco" error={messageOf('endereco')}>
                     <div className="relative">
                       <MapPin className="absolute left-3 top-3 w-4 h-4 text-gray-500" />
                       <textarea
@@ -728,7 +917,7 @@ export default function EmpresaForm({
                     </div>
                   </Field>
 
-                  <Field label="E-mail Financeiro / Cobrança">
+                  <Field label="E-mail Financeiro / Cobrança" field="financeiro_email" error={messageOf('financeiro_email')}>
                     <div className="relative">
                       <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -799,7 +988,7 @@ export default function EmpresaForm({
                 />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Field label="Nome Completo" required>
+                  <Field label="Nome Completo" required field="responsavel_nome" error={messageOf('responsavel_nome')}>
                     <div className="relative">
                       <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -813,7 +1002,7 @@ export default function EmpresaForm({
                     </div>
                   </Field>
 
-                  <Field label="CPF" required>
+                  <Field label="CPF" required field="responsavel_cpf" error={messageOf('responsavel_cpf')}>
                     <div className="relative">
                       <input
                         type="text"
@@ -840,7 +1029,7 @@ export default function EmpresaForm({
                     </div>
                   </Field>
 
-                  <Field label="Nacionalidade" required>
+                  <Field label="Nacionalidade" required field="responsavel_nacionalidade" error={messageOf('responsavel_nacionalidade')}>
                     <input
                       type="text"
                       name="responsavel_nacionalidade"
@@ -851,7 +1040,7 @@ export default function EmpresaForm({
                     />
                   </Field>
 
-                  <Field label="Estado Civil" required>
+                  <Field label="Estado Civil" required field="responsavel_estado_civil" error={messageOf('responsavel_estado_civil')}>
                     <select
                       name="responsavel_estado_civil"
                       required
@@ -869,7 +1058,7 @@ export default function EmpresaForm({
                     </select>
                   </Field>
 
-                  <Field label="Profissão" required>
+                  <Field label="Profissão" required field="responsavel_profissao" error={messageOf('responsavel_profissao')}>
                     <input
                       type="text"
                       name="responsavel_profissao"
@@ -880,7 +1069,7 @@ export default function EmpresaForm({
                     />
                   </Field>
 
-                  <Field label="Cargo / Qualidade" required>
+                  <Field label="Cargo / Qualidade" required field="responsavel_cargo" error={messageOf('responsavel_cargo')}>
                     <div className="relative">
                       <Briefcase className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -905,7 +1094,7 @@ export default function EmpresaForm({
                 />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Field label="E-mail do Representante" required>
+                  <Field label="E-mail do Representante" required field="responsavel_email" error={messageOf('responsavel_email')}>
                     <div className="relative">
                       <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -919,7 +1108,7 @@ export default function EmpresaForm({
                     </div>
                   </Field>
 
-                  <Field label="WhatsApp / Celular" required>
+                  <Field label="WhatsApp / Celular" required field="responsavel_telefone" error={messageOf('responsavel_telefone')}>
                     <div className="relative">
                       <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                       <input
@@ -1323,10 +1512,10 @@ export default function EmpresaForm({
               </Link>
               <button
                 type="submit"
-                disabled={isPending}
+                disabled={isPending || isSaving}
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2BAADF] to-[#1A8FBF] px-5 text-sm font-semibold text-white shadow-[0_2px_12px_rgba(43,170,223,0.25)] transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {isPending ? (
+                {isPending || isSaving ? (
                   <>
                     <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
                     Salvando...

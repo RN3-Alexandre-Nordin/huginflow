@@ -13,6 +13,10 @@ export type ComprasReportFilters = {
   sku_codigo?: string
   situacao?: string
   status?: string
+  fornecedor?: string
+  pedido?: string
+  caixa?: string
+  tipo_divergencia?: string
   limit?: number
   offset?: number
 }
@@ -39,8 +43,13 @@ export async function runComprasReport(
   if (filters.sku_codigo?.trim()) filtros.sku_codigo = filters.sku_codigo.trim()
   if (filters.situacao) filtros.situacao = filters.situacao
   if (filters.status) filtros.status = filters.status
+  if (filters.fornecedor?.trim()) filtros.fornecedor = filters.fornecedor.trim()
+  if (filters.pedido?.trim()) filtros.pedido = filters.pedido.trim()
+  if (filters.caixa?.trim()) filtros.caixa = filters.caixa.trim()
+  if (filters.tipo_divergencia) filtros.tipo_divergencia = filters.tipo_divergencia
 
-  const { data, error } = await client.rpc('com_rpc_relatorio', {
+  const rpc = slug === 'divergencias-caixa' ? 'com_rpc_relatorio_divergencias_caixa' : 'com_rpc_relatorio'
+  const { data, error } = await client.rpc(rpc, {
     p_empresa_id: empresaId,
     p_slug: slug,
     p_filtros: filtros,

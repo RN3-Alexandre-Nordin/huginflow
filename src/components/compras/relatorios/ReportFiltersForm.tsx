@@ -81,6 +81,55 @@ export default function ComprasReportFiltersForm({ slug, filterKeys, values }: P
             </select>
           </label>
         )}
+        {has('fornecedor') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Fornecedor
+            <input
+              type="text"
+              name="fornecedor"
+              defaultValue={values.fornecedor || ''}
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+        )}
+        {has('pedido') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Pedido ou embarque
+            <input
+              type="text"
+              name="pedido"
+              defaultValue={values.pedido || ''}
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+        )}
+        {has('caixa') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Caixa
+            <input
+              type="text"
+              name="caixa"
+              defaultValue={values.caixa || ''}
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+        )}
+        {has('tipo_divergencia') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Tipo de divergência
+            <select
+              name="tipo_divergencia"
+              defaultValue={values.tipo_divergencia || ''}
+              className={`${inputCls} mt-1`}
+            >
+              <option value="">Todos</option>
+              <option value="sobra">Sobra física</option>
+              <option value="falta">Falta</option>
+              <option value="produto_diferente">Produto diferente</option>
+              <option value="saldo_comercial">Não recebida por saldo comercial</option>
+            </select>
+          </label>
+        )}
         {has('sku_codigo') && (
           <label className="block text-[10px] uppercase tracking-wider text-gray-500">
             SKU

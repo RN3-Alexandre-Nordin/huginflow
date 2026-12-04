@@ -42,10 +42,21 @@ export default async function EditarSkuPage(props: { params: Promise<{ id: strin
     familiasQuery = familiasQuery.eq('empresa_id', me?.empresa_id ?? '')
   }
 
-  const [{ data: pessoas }, { data: skuUnits }, { data: familias }] = await Promise.all([
+  let locaisQuery = supabase
+    .from('cad_locais_estoque')
+    .select('id, codigo, nome')
+    .eq('ativo', true)
+    .order('codigo')
+    .limit(500)
+  if (me?.role_global !== 'superadmin') {
+    locaisQuery = locaisQuery.eq('empresa_id', me?.empresa_id ?? '')
+  }
+
+  const [{ data: pessoas }, { data: skuUnits }, { data: familias }, { data: locais }] = await Promise.all([
     pessoasQ,
     unitsQuery,
     familiasQuery,
+    locaisQuery,
   ])
 
   return (
@@ -62,6 +73,7 @@ export default async function EditarSkuPage(props: { params: Promise<{ id: strin
         sku={sku as SkuRecord}
         pessoas={pessoas || []}
         familias={familias || []}
+        locais={locais || []}
         knownUnits={collectUnidadesFromSkus(skuUnits || [])}
         cancelHref="/cockpit/cadastros/skus"
         submitLabel="Salvar alterações"

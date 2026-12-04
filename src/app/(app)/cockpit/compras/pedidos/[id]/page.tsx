@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Lock } from 'lucide-react'
+import { History, Lock } from 'lucide-react'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import BackTextButton from '@/components/BackTextButton'
 import { TIPO_COMPRA_LABEL, type TipoCompra } from '@/lib/compras/tipos'
@@ -14,6 +14,11 @@ import { observacaoDoPedido } from '@/lib/compras/pedido-observacao'
 import { pedidoPodeNota } from '@/lib/compras/nota-status'
 import { pedidoPodeDevolver } from '@/lib/compras/devolucao-status'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
+import {
+  percentual,
+  SITUACAO_RECEBIMENTO_LABEL,
+  situacaoRecebimento,
+} from '@/lib/compras/recebimento-posicao'
 import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import AprovarPedidoForm from './AprovarPedidoForm'
@@ -66,24 +71,23 @@ export default async function PedidoDetalhePage({
 
   const observacao = await observacaoDoPedido(supabase, me!.empresa_id, pedido)
 
-  const { data: itens } = await supabase
-    .from('com_pedido_itens')
-    .select('id, descricao, quantidade, unidade, preco_unitario')
-    .eq('pedido_id', pedido.id)
-    .eq('empresa_id', me!.empresa_id)
-
-  const { data: recebimentos } = await supabase
-    .from('com_recebimentos')
+  const { data: itens, error: itensError } = await supabase
+    .from('com_vw_pedido_itens_recebimento')
     .select(
-      'id, created_at, observacao, usuario:usuarios!usuario_id(nome), itens:com_recebimento_itens(pedido_item_id, quantidade, divergencia_quantidade, divergencia_preco)',
+      'pedido_item_id, descricao, quantidade, unidade, preco_unitario, quantidade_recebida, quantidade_pendente, sku_codigo',
     )
     .eq('pedido_id', pedido.id)
     .eq('empresa_id', me!.empresa_id)
-    .order('created_at', { ascending: false })
 
-  const { data: aprovacoes } = await supabase
+  const { count: recebimentosCount, error: recebimentosError } = await supabase
+    .from('com_recebimentos')
+    .select('id, itens:com_recebimento_itens!inner(id)', { count: 'exact', head: true })
+    .eq('pedido_id', pedido.id)
+    .eq('empresa_id', me!.empresa_id)
+
+  const { data: aprovacoes, error: aprovacoesError } = await supabase
     .from('com_pedido_aprovacoes')
-    .select('nivel, decisao, motivo, decidido_em, aprovador:usuarios!usuario_id(nome)')
+    .select('nivel, decisao, motivo, decidido_em, aprovador:usuarios!usuario_id(nome_completo)')
     .eq('pedido_id', pedido.id)
     .eq('empresa_id', me!.empresa_id)
     .order('nivel')
@@ -101,32 +105,39 @@ export default async function PedidoDetalhePage({
     .maybeSingle()
   const porCaixa = Boolean(configCaixa?.recebimento_por_caixa)
   const importados = Boolean(configCaixa?.recebimento_importados)
+  const caixasNaoCanceladas = porCaixa
+    ? await supabase
+        .from('com_caixas')
+        .select('id', { count: 'exact', head: true })
+        .eq('empresa_id', me!.empresa_id)
+        .eq('pedido_id', pedido.id)
+        .neq('status', 'cancelada')
+    : null
+  const caixasEncerradas = porCaixa
+    ? await supabase
+        .from('com_caixas')
+        .select('id', { count: 'exact', head: true })
+        .eq('empresa_id', me!.empresa_id)
+        .eq('pedido_id', pedido.id)
+        .eq('status', 'lida')
+    : null
 
   const podeAprovar =
     pedido.status === 'aguardando_aprovacao' &&
     (isSuper || hasPermission(me, 'compras_aprovacao', 'edit'))
 
-  const temRecebimento = (recebimentos || []).length > 0
+  const temRecebimento = !recebimentosError && (recebimentosCount || 0) > 0
   const podeEditar =
     (isSuper || hasPermission(me, 'compras_pedidos', 'edit')) &&
     pedidoEditavel(pedido.status) &&
+    !itensError &&
+    !recebimentosError &&
     !temRecebimento
   const podeReceber =
     (isSuper ||
       hasPermission(me, 'compras_conferencia', 'create') ||
       hasPermission(me, 'compras_conferencia', 'edit')) &&
     pedidoRecebivel(pedido.status)
-
-  const recebidoPorItem = new Map<string, number>()
-  for (const rec of recebimentos || []) {
-    const linhas = rec.itens as { pedido_item_id: string; quantidade: number }[] | null
-    for (const linha of linhas || []) {
-      recebidoPorItem.set(
-        linha.pedido_item_id,
-        (recebidoPorItem.get(linha.pedido_item_id) || 0) + Number(linha.quantidade),
-      )
-    }
-  }
 
   const lead = pedido.fornecedor as { nome?: string } | { nome?: string }[] | null
   const fornecedor = Array.isArray(lead) ? lead[0]?.nome : lead?.nome
@@ -202,7 +213,15 @@ export default async function PedidoDetalhePage({
               Caixas
             </Link>
           ) : null}
-          {pedidoTemPdf(pedido.status) ? (
+          <Link
+            href={`/cockpit/compras/pedidos/${pedido.id}/historico-recebimentos`}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#ffffff14] px-3 py-2 text-sm text-gray-200"
+          >
+            <History className="h-4 w-4" />
+            Histórico de recebimentos
+            {recebimentosError ? null : ` (${recebimentosCount || 0})`}
+          </Link>
+          {pedidoTemPdf(pedido.status) && !itensError ? (
             <PedidoPdfButton
               pedido={{
                 numero: pedido.numero,
@@ -247,11 +266,13 @@ export default async function PedidoDetalhePage({
 
         <div className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-5">
           <h3 className="mb-3 text-sm font-semibold text-white">Quem liberou</h3>
-          {(aprovacoes || []).length ? (
+          {aprovacoesError ? (
+            <p className="text-sm text-red-300">Não foi possível carregar as aprovações.</p>
+          ) : (aprovacoes || []).length ? (
             <ul className="space-y-2 text-sm text-gray-300">
               {(aprovacoes || []).map((a, i) => {
-                const u = a.aprovador as { nome?: string } | { nome?: string }[] | null
-                const nome = Array.isArray(u) ? u[0]?.nome : u?.nome
+                const u = a.aprovador as { nome_completo?: string } | { nome_completo?: string }[] | null
+                const nome = Array.isArray(u) ? u[0]?.nome_completo : u?.nome_completo
                 return (
                   <li key={i}>
                     Nível {a.nivel}: {a.decisao} por {nome || '—'} em{' '}
@@ -267,10 +288,54 @@ export default async function PedidoDetalhePage({
         </div>
       </div>
 
+      {!itensError ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {Object.entries(
+            (itens || []).reduce<Record<string, { pedido: number; recebido: number }>>((acc, item) => {
+              const unidade = item.unidade || '—'
+              const atual = acc[unidade] || { pedido: 0, recebido: 0 }
+              atual.pedido += Number(item.quantidade)
+              atual.recebido += Number(item.quantidade_recebida)
+              acc[unidade] = atual
+              return acc
+            }, {}),
+          ).map(([unidade, totais]) => {
+            const pct = percentual(totais.pedido, totais.recebido)
+            return (
+              <div key={unidade} className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-4 text-sm text-gray-300">
+                <p className="text-xs uppercase tracking-widest text-gray-500">Comercial · {unidade}</p>
+                <p className="mt-2">Pedido: {totais.pedido.toLocaleString('pt-BR')}</p>
+                <p>Recebido: {totais.recebido.toLocaleString('pt-BR')}</p>
+                <p>Pendente: {(totais.pedido - totais.recebido).toLocaleString('pt-BR')}</p>
+                <p>Progresso: {pct === null ? '—' : `${pct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`}</p>
+              </div>
+            )
+          })}
+          <div className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-4 text-sm text-gray-300">
+            <p className="text-xs uppercase tracking-widest text-gray-500">Eventos</p>
+            {recebimentosError ? (
+              <p className="mt-2 text-red-300">Não foi possível contar os recebimentos.</p>
+            ) : (
+              <p className="mt-2">{recebimentosCount || 0} recebimento(s)</p>
+            )}
+            {porCaixa ? (
+              caixasNaoCanceladas?.error || caixasEncerradas?.error ? (
+                <p className="mt-2 text-red-300">Não foi possível contar as caixas.</p>
+              ) : (
+                <p className="mt-2">
+                  Caixas encerradas: {caixasEncerradas?.count || 0} de {caixasNaoCanceladas?.count || 0}
+                </p>
+              )
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       <div className="overflow-hidden rounded-2xl border border-[#ffffff0a]">
         <table className="w-full text-left text-sm">
           <thead className="bg-[#0A0A0A] text-xs uppercase text-gray-500">
             <tr>
+              <th className="px-4 py-3">SKU</th>
               <th className="px-4 py-3">Item</th>
               <th className="px-4 py-3">Fornecedor</th>
               <th className="px-4 py-3">Previsão</th>
@@ -278,67 +343,57 @@ export default async function PedidoDetalhePage({
               <th className="px-4 py-3">Preço</th>
               <th className="px-4 py-3">Preço total</th>
               <th className="px-4 py-3">Recebido</th>
+              <th className="px-4 py-3">Pendente</th>
+              <th className="px-4 py-3">Situação</th>
             </tr>
           </thead>
           <tbody>
-            {(itens || []).map((item) => {
-              const unitario = Number(item.preco_unitario)
-              const total = Number(item.quantidade) * unitario
-              const previsao = pedido.previsao_chegada
-                ? new Date(`${pedido.previsao_chegada}T12:00:00`).toLocaleDateString('pt-BR')
-                : '—'
-              return (
-                <tr key={item.id} className="border-t border-[#ffffff08]">
-                  <td className="px-4 py-2 text-white">{item.descricao}</td>
-                  <td className="px-4 py-2 text-gray-300">{fornecedor || '—'}</td>
-                  <td className="px-4 py-2 text-gray-300">{previsao}</td>
-                  <td className="px-4 py-2 text-gray-300">
-                    {item.quantidade} {item.unidade}
-                  </td>
-                  <td className="px-4 py-2 text-gray-300">
-                    {unitario.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                  </td>
-                  <td className="px-4 py-2 text-white">
-                    {total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                  </td>
-                  <td className="px-4 py-2 text-gray-300">
-                    {recebidoPorItem.get(item.id) || 0} {item.unidade}
-                  </td>
-                </tr>
-              )
-            })}
+            {itensError ? (
+              <tr className="border-t border-[#ffffff08]">
+                <td colSpan={10} className="px-4 py-3 text-sm text-red-300">
+                  Não foi possível carregar as quantidades recebidas.
+                </td>
+              </tr>
+            ) : (
+              (itens || []).map((item) => {
+                const unitario = Number(item.preco_unitario)
+                const total = Number(item.quantidade) * unitario
+                const previsao = pedido.previsao_chegada
+                  ? new Date(`${pedido.previsao_chegada}T12:00:00`).toLocaleDateString('pt-BR')
+                  : '—'
+                const situacao = situacaoRecebimento(
+                  Number(item.quantidade),
+                  Number(item.quantidade_recebida),
+                )
+                return (
+                  <tr key={item.pedido_item_id} className="border-t border-[#ffffff08]">
+                    <td className="px-4 py-2 text-gray-300">{item.sku_codigo || '—'}</td>
+                    <td className="px-4 py-2 text-white">{item.descricao}</td>
+                    <td className="px-4 py-2 text-gray-300">{fornecedor || '—'}</td>
+                    <td className="px-4 py-2 text-gray-300">{previsao}</td>
+                    <td className="px-4 py-2 text-gray-300">
+                      {item.quantidade} {item.unidade}
+                    </td>
+                    <td className="px-4 py-2 text-gray-300">
+                      {unitario.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                    </td>
+                    <td className="px-4 py-2 text-white">
+                      {total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                    </td>
+                    <td className="px-4 py-2 text-gray-300">
+                      {item.quantidade_recebida} {item.unidade}
+                    </td>
+                    <td className="px-4 py-2 text-gray-300">
+                      {item.quantidade_pendente} {item.unidade}
+                    </td>
+                    <td className="px-4 py-2 text-gray-300">{SITUACAO_RECEBIMENTO_LABEL[situacao]}</td>
+                  </tr>
+                )
+              })
+            )}
           </tbody>
         </table>
       </div>
-
-      {temRecebimento ? (
-        <div className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-5">
-          <h3 className="mb-3 text-sm font-semibold text-white">Recebimentos</h3>
-          <ul className="space-y-3 text-sm text-gray-300">
-            {(recebimentos || []).map((rec) => {
-              const u = rec.usuario as { nome?: string } | { nome?: string }[] | null
-              const nome = Array.isArray(u) ? u[0]?.nome : u?.nome
-              const linhas = (rec.itens || []) as Array<{
-                quantidade: number
-                divergencia_quantidade: number | null
-                divergencia_preco: number | null
-              }>
-              return (
-                <li key={rec.id}>
-                  {new Date(rec.created_at).toLocaleString('pt-BR')} · {nome || '—'} ·{' '}
-                  {linhas.length} item(ns)
-                  {rec.observacao ? ` — ${rec.observacao}` : ''}
-                  {linhas.some(
-                    (l) => Number(l.divergencia_quantidade) !== 0 || Number(l.divergencia_preco) !== 0,
-                  )
-                    ? ' · com divergência'
-                    : ''}
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ) : null}
 
       {podeAprovar ? <AprovarPedidoForm pedidoId={pedido.id} /> : null}
     </div>

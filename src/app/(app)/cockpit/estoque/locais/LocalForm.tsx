@@ -23,6 +23,7 @@ type LocalData = {
   eh_principal?: boolean
   departamento_id?: string | null
   ativo?: boolean
+  temporario?: boolean
 }
 
 type Props = {
@@ -55,6 +56,7 @@ export default function LocalForm({
   const [ehPrincipal, setEhPrincipal] = useState(initialData?.eh_principal || false)
   const [departamentoId, setDepartamentoId] = useState(initialData?.departamento_id || '')
   const [ativo, setAtivo] = useState(initialData?.ativo !== false)
+  const [temporario, setTemporario] = useState(initialData?.temporario === true)
   const [empresaId, setEmpresaId] = useState(initialData?.empresa_id || currentEmpresaId || '')
 
   function handleCodigoChange(value: string) {
@@ -86,6 +88,7 @@ export default function LocalForm({
     if (ehPrincipal) formData.append('eh_principal', 'on')
     if (departamentoId) formData.append('departamento_id', departamentoId)
     formData.append('ativo', ativo ? 'true' : 'false')
+    formData.append('temporario', temporario ? 'true' : 'false')
     if (isSuperAdmin && empresaId) formData.append('empresa_id', empresaId)
 
     try {
@@ -255,6 +258,21 @@ export default function LocalForm({
                 </span>
                 <p className="text-xs text-gray-500">
                   Usado automaticamente quando nenhuma localização de estoque for informada em entradas manuais ou notas fiscais (NFe).
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={temporario}
+                onChange={(e) => setTemporario(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-gray-700 bg-[#0A0A0A] text-[#2BAADF] focus:ring-[#2BAADF]"
+              />
+              <div>
+                <span className="text-sm font-medium text-white">Local temporário</span>
+                <p className="text-xs text-gray-500">
+                  Identifica um local destinado ao armazenamento temporário de materiais.
                 </p>
               </div>
             </label>

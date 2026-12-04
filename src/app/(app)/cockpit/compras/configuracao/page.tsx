@@ -29,11 +29,11 @@ export default async function ComprasConfigPage() {
   }
 
   const supabase = await createClient()
-  const [{ data: config }, { data: grupos }, { data: locais }] = await Promise.all([
+  const [{ data: config }, { data: grupos }, { data: locais }, { data: fornecedores }] = await Promise.all([
     supabase
       .from('com_config')
       .select(
-        'aprovacao_ativa, nivel1_grupo_id, nivel1_teto, nivel2_grupo_id, nivel2_a_partir, recebimento_por_caixa, caixa_proximo, recebimento_importados, importados_limpeza, importados_agenda, impressora_etiqueta, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id',
+        'aprovacao_ativa, nivel1_grupo_id, nivel1_teto, nivel2_grupo_id, nivel2_a_partir, recebimento_por_caixa, caixa_proximo, recebimento_importados, fornecedor_importacao_id, importados_limpeza, importados_agenda, impressora_etiqueta, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id, planilha_pedido_modelo',
       )
       .eq('empresa_id', me!.empresa_id)
       .maybeSingle(),
@@ -47,6 +47,13 @@ export default async function ComprasConfigPage() {
       .select('id, codigo, nome')
       .eq('empresa_id', me!.empresa_id)
       .order('codigo'),
+    supabase
+      .from('crm_leads')
+      .select('id, nome')
+      .eq('empresa_id', me!.empresa_id)
+      .contains('papeis', ['fornecedor'])
+      .order('nome')
+      .limit(200),
   ])
 
   const canEdit = isSuper || hasPermission(me, 'compras_config', 'edit')
@@ -61,7 +68,12 @@ export default async function ComprasConfigPage() {
         </p>
       </div>
       {canEdit ? (
-        <ComprasConfigForm grupos={grupos || []} locais={locais || []} config={config} />
+        <ComprasConfigForm
+          grupos={grupos || []}
+          locais={locais || []}
+          fornecedores={fornecedores || []}
+          config={config}
+        />
       ) : (
         <p className="text-sm text-gray-400">Somente leitura. Sem permissão para editar.</p>
       )}

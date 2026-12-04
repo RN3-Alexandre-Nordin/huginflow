@@ -8,6 +8,12 @@ import {
   somarSaldoSkuLocal,
   type AlocacaoLoteFefo,
 } from './alocar-lotes-fefo'
+import {
+  localElegivelParaAtendimento,
+  MENSAGEM_FALHA_CONSULTA_LOCAL,
+  MENSAGEM_LOCAL_TEMPORARIO_REQUISICAO,
+  type ClassificacaoLocalAtendimento,
+} from './local-atendimento'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = { from: (table: string) => any; rpc: (fn: string, args: any) => any }
@@ -435,20 +441,88 @@ export async function atenderRequisicao(
     }
   }
 
+  const idsLocais = [
+    ...new Set(
+      [localResolvedId, ...itensBaixa.map((i: { local_id?: string | null }) => i.local_id)]
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ]
+  const classeLocal = new Map<string, ClassificacaoLocalAtendimento>()
+  if (idsLocais.length > 0) {
+    const { data: locaisRows, error: errLocais } = await client
+      .from('cad_locais_estoque')
+      .select('id, ativo, temporario')
+      .eq('empresa_id', empresa_id)
+      .in('id', idsLocais)
+      .limit(500)
+    if (errLocais) {
+      return {
+        sucesso: false,
+        codigo: 'FALHA_CONSULTA_LOCAL',
+        mensagem: MENSAGEM_FALHA_CONSULTA_LOCAL,
+      }
+    }
+    for (const row of locaisRows || []) {
+      classeLocal.set(row.id as string, {
+        encontrado: true,
+        ativo: row.ativo !== false,
+        temporario: row.temporario === true,
+      })
+    }
+  }
+
+  const bloqueioDoLocal = (locId: string | null): {
+    sucesso: false
+    codigo: string
+    mensagem: string
+  } | null => {
+    if (!locId || !classeLocal.has(locId)) {
+      return {
+        sucesso: false,
+        codigo: 'LOCAL_AUSENTE',
+        mensagem: 'O local de atendimento não existe nesta empresa. Nenhum outro local foi selecionado.',
+      }
+    }
+    const classe = classeLocal.get(locId)!
+    if (!classe.ativo) {
+      return {
+        sucesso: false,
+        codigo: 'LOCAL_INATIVO',
+        mensagem: 'O local de atendimento está inativo. Nenhum outro local foi selecionado.',
+      }
+    }
+    if (!localElegivelParaAtendimento(classe)) {
+      return {
+        sucesso: false,
+        codigo: 'LOCAL_TEMPORARIO',
+        mensagem: MENSAGEM_LOCAL_TEMPORARIO_REQUISICAO,
+      }
+    }
+    return null
+  }
+
   // 4. Carrega saldos atuais dos SKUs sem controle de lote (soma por sku×local)
+  //    Somente o local resolvido da linha. Saldo em outro local, inclusive temporário, não complementa.
   const skuIdsSemLote = itensBaixa
     .filter((i: { cad_skus?: { controla_lote?: boolean } | null }) => !i.cad_skus?.controla_lote)
     .map((i: { sku_id: string }) => i.sku_id)
   const saldoMap: Record<string, number> = {}
 
   if (skuIdsSemLote.length > 0) {
-    const { data: saldosRows } = await client
+    const { data: saldosRows, error: errSaldos } = await client
       .from('est_saldos')
       .select('sku_id, local_id, quantidade')
       .eq('empresa_id', empresa_id)
       .eq('local_id', localResolvedId)
       .in('sku_id', [...new Set(skuIdsSemLote)])
       .limit(2000)
+    if (errSaldos) {
+      return {
+        sucesso: false,
+        codigo: 'FALHA_CONSULTA_SALDO',
+        mensagem: 'Falha ao consultar o saldo do local de atendimento. A baixa não foi planejada.',
+      }
+    }
 
     saldosRows?.forEach((s: { sku_id: string; local_id: string; quantidade: number }) => {
       const key = `${s.sku_id}_${s.local_id}`
@@ -461,24 +535,30 @@ export async function atenderRequisicao(
     locId: string,
     controlaLote: boolean
   ): Promise<number> {
+    const classe = classeLocal.get(locId)
     if (controlaLote) {
       return somarSaldoSkuLocal(client, {
         empresa_id,
         sku_id: skuId,
         local_id: locId,
+        classificacao: classe,
       })
     }
     if (locId === localResolvedId) {
       return saldoMap[`${skuId}_${locId}`] || 0
     }
-    // Item com local próprio diferente do default — soma pontual
-    const { data: rows } = await client
+    const { data: rows, error: errSaldo } = await client
       .from('est_saldos')
       .select('quantidade')
       .eq('empresa_id', empresa_id)
       .eq('sku_id', skuId)
       .eq('local_id', locId)
       .limit(500)
+    if (errSaldo) {
+      const erro = new Error('Falha ao consultar o saldo do local do item.') as Error & { codigo: string }
+      erro.codigo = 'FALHA_CONSULTA_SALDO'
+      throw erro
+    }
     return (rows || []).reduce(
       (acc: number, r: { quantidade: number }) => acc + (Number(r.quantidade) || 0),
       0
@@ -489,13 +569,24 @@ export async function atenderRequisicao(
   if (modoSaldo === 'nao_atende_requisicao' && !overrides) {
     for (const item of itensBaixa) {
       const locId = item.local_id || localResolvedId
+      const bloqueio = bloqueioDoLocal(locId)
+      if (bloqueio) return bloqueio
       const skuInfo = item.cad_skus as {
         codigo?: string
         nome?: string
         controla_lote?: boolean
       } | null
       const controlaLote = Boolean(skuInfo?.controla_lote)
-      const saldoDisponivel = await saldoDisponivelItem(item.sku_id, locId, controlaLote)
+      let saldoDisponivel = 0
+      try {
+        saldoDisponivel = await saldoDisponivelItem(item.sku_id, locId, controlaLote)
+      } catch (e: unknown) {
+        const err = e as Error & { codigo?: string }
+        if (err.codigo === 'FALHA_CONSULTA_SALDO' || err.codigo === 'FALHA_CONSULTA_LOCAL') {
+          return { sucesso: false, codigo: err.codigo, mensagem: err.message }
+        }
+        throw e
+      }
       const pendente = Number(item.quantidade_pendente)
       if (saldoDisponivel < pendente) {
         return {
@@ -509,10 +600,17 @@ export async function atenderRequisicao(
 
   // 5. Monta o plano. A baixa e as quantidades acontecem numa única transação.
   let itensPulados = 0
+  let bloqueadosTemporario = 0
   const operacoes: Array<Record<string, unknown>> = []
 
   for (const item of itensBaixa) {
     const locId = item.local_id || localResolvedId
+    const bloqueio = bloqueioDoLocal(locId)
+    if (bloqueio?.codigo === 'LOCAL_TEMPORARIO') {
+      bloqueadosTemporario++
+      continue
+    }
+    if (bloqueio) return bloqueio
     const pendente = Number(item.quantidade_pendente)
     const skuInfo = item.cad_skus as {
       codigo?: string
@@ -530,7 +628,16 @@ export async function atenderRequisicao(
     }
       const controlaLote = Boolean(skuInfo?.controla_lote)
       const controlaSerie = Boolean(skuInfo?.controla_serie)
-      const saldoDisponivel = await saldoDisponivelItem(item.sku_id, locId, controlaLote)
+      let saldoDisponivel = 0
+      try {
+        saldoDisponivel = await saldoDisponivelItem(item.sku_id, locId, controlaLote)
+      } catch (e: unknown) {
+        const err = e as Error & { codigo?: string }
+        if (err.codigo === 'FALHA_CONSULTA_SALDO' || err.codigo === 'FALHA_CONSULTA_LOCAL') {
+          return { sucesso: false, codigo: err.codigo, mensagem: err.message }
+        }
+        throw e
+      }
 
       let qtdParaBaixar = 0
 
@@ -608,6 +715,7 @@ export async function atenderRequisicao(
             local_id: locId,
             quantidade: qtdParaBaixar,
             bloquear_vencidos: bloquearVencidos,
+            classificacao: classeLocal.get(locId),
           })
           alocacoes = fefo.alocacoes
           if (fefo.quantidade_faltante > 0) {
@@ -621,7 +729,16 @@ export async function atenderRequisicao(
             qtdParaBaixar = fefo.quantidade_alocada
           }
         } catch (e: unknown) {
-          const err = e as Error
+          const err = e as Error & { codigo?: string }
+          if (err.codigo === 'FALHA_CONSULTA_LOCAL' || err.codigo === 'FALHA_CONSULTA_SALDO' || err.codigo === 'LOCAL_AUSENTE' || err.codigo === 'LOCAL_INATIVO') {
+            return {
+              sucesso: false,
+              codigo: err.codigo,
+              mensagem: err.codigo === 'FALHA_CONSULTA_LOCAL'
+                ? MENSAGEM_FALHA_CONSULTA_LOCAL
+                : err.message,
+            }
+          }
           return {
             sucesso: false,
             mensagem: `SKU ${skuInfo?.codigo || ''}: falha FEFO — ${err?.message || 'erro'}`,
@@ -687,8 +804,11 @@ export async function atenderRequisicao(
     }
     return {
       sucesso: false,
+      codigo: bloqueadosTemporario > 0 ? 'LOCAL_TEMPORARIO' : undefined,
       mensagem:
-        'Nenhum item foi baixado. Verifique o saldo no local selecionado e as quantidades informadas.',
+        bloqueadosTemporario > 0
+          ? MENSAGEM_LOCAL_TEMPORARIO_REQUISICAO
+          : 'Nenhum item foi baixado. Verifique o saldo no local selecionado e as quantidades informadas.',
     }
   }
 
@@ -714,6 +834,9 @@ export async function atenderRequisicao(
     novoStatus: baixa.status,
     itensBaixados: Number(baixa.itens_baixados || 0),
     itensPulados: Number(baixa.itens_pulados ?? itensPulados),
-    mensagem: baixa.mensagem,
+    mensagem:
+      bloqueadosTemporario > 0
+        ? `${baixa.mensagem} ${MENSAGEM_LOCAL_TEMPORARIO_REQUISICAO}`
+        : baixa.mensagem,
   }
 }

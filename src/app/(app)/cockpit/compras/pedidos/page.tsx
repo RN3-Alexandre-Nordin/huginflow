@@ -13,6 +13,7 @@ import { empresaHasAddon } from '@/lib/addons/entitlements'
 import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import PedidosFiltros from './PedidosFiltros'
+import PesquisarCaixa from './PesquisarCaixa'
 
 export const metadata = { title: 'Pedidos de compra | HuginFlow' }
 
@@ -41,6 +42,7 @@ export default async function PedidosPage({
     status?: string
     q?: string
     tipo?: string
+    caixa_encerrada?: string
   }>
 }) {
   const filtros = await searchParams
@@ -175,22 +177,25 @@ export default async function PedidosPage({
             Edite ou cancele antes do recebimento. A conferência começa após a aprovação.
           </p>
         </div>
-        {podeImportar ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/cockpit/compras/pedidos/novo"
-              className="rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white"
-            >
-              Novo pedido
-            </Link>
-            <Link
-              href="/cockpit/compras/pedidos/import"
-              className="rounded-xl border border-[#ffffff14] px-4 py-2 text-sm font-semibold text-gray-300"
-            >
-              Importar planilha
-            </Link>
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <PesquisarCaixa />
+          {podeImportar ? (
+            <>
+              <Link
+                href="/cockpit/compras/pedidos/novo"
+                className="rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white"
+              >
+                Novo pedido
+              </Link>
+              <Link
+                href="/cockpit/compras/pedidos/import"
+                className="rounded-xl border border-[#ffffff14] px-4 py-2 text-sm font-semibold text-gray-300"
+              >
+                Importar planilha
+              </Link>
+            </>
+          ) : null}
+        </div>
       </div>
       <PedidosFiltros
         fornecedores={fornecedores || []}
@@ -206,6 +211,11 @@ export default async function PedidosPage({
         busca={busca}
         tipo={tipoFiltro}
       />
+      {filtros.caixa_encerrada === '1' ? (
+        <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100" role="status">
+          Caixa encerrada. O recebimento foi registrado.
+        </p>
+      ) : null}
       {error ? <p className="text-sm text-red-400">{error.message}</p> : null}
       <div className="overflow-hidden rounded-2xl border border-[#ffffff0a]">
         <table className="w-full text-left text-sm">

@@ -20,10 +20,10 @@ import {
   adaptersDisponiveis,
   isAdapterCodigo,
 } from '@/lib/estoque/requisicao-planilha/adapters/registry'
+import { rejeitarAdapterIndisponivel } from '@/lib/estoque/requisicao-planilha/adapter-preferencia'
 import { motivoRejeicaoIntegralPlanilha } from '@/lib/estoque/requisicao-planilha/rejeicao-integral'
 import { planoEfetivacaoRequisicaoPlanilha } from '@/lib/estoque/requisicao-planilha/politica-importacao'
 import {
-  ADDON_ADAPTER_ATC,
   motivoBloqueioGrupo,
   type PlanilhaAdapterCodigo,
 } from '@/lib/estoque/requisicao-planilha/types'
@@ -106,6 +106,9 @@ export async function previewRequisicaoPlanilhaAction(input: {
 
   const adapter = input.adapter as PlanilhaAdapterCodigo
   const supabase = await createClient()
+  const addonsPreview = await getEmpresaAddons(me.empresa_id)
+  const bloqueioPreview = rejeitarAdapterIndisponivel(adapter, addonsPreview)
+  if (bloqueioPreview) return { error: bloqueioPreview }
 
   const pessoasPorMatricula =
     adapter === 'cliente_atc_legado'
@@ -177,12 +180,9 @@ export async function efetivarRequisicaoPlanilhaAction(input: {
   )
   const autoAtender = plano.autoAtender
 
-  if (adapter === 'cliente_atc_legado') {
-    const addons = await getEmpresaAddons(me.empresa_id)
-    if (addons[ADDON_ADAPTER_ATC] !== true) {
-      return { error: 'A empresa não possui o adaptador Atlas habilitado.' }
-    }
-  }
+  const addons = await getEmpresaAddons(me.empresa_id)
+  const bloqueioAdapter = rejeitarAdapterIndisponivel(adapter, addons)
+  if (bloqueioAdapter) return { error: bloqueioAdapter }
 
   let clientPrivilegiado: ReturnType<typeof createAdminClient> | undefined
   if (plano.aprovada_na_origem) {

@@ -10,8 +10,15 @@ import CaixasPainel from './CaixasPainel'
 
 export const metadata = { title: 'Caixas do pedido | HuginFlow' }
 
-export default async function CaixasPedidoPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CaixasPedidoPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ caixa?: string }>
+}) {
   const { id } = await params
+  const { caixa: caixaDestacada } = await searchParams
   const me = await getMyProfile()
   const isSuper = me?.role_global === 'superadmin'
   const permitido =
@@ -52,7 +59,7 @@ export default async function CaixasPedidoPage({ params }: { params: Promise<{ i
 
   const { data: pedido } = await supabase
     .from('com_pedidos')
-    .select('id, numero, status')
+    .select('id, numero, status, fornecedor:crm_leads!fornecedor_id(nome)')
     .eq('id', id)
     .eq('empresa_id', me!.empresa_id)
     .maybeSingle()
@@ -64,6 +71,35 @@ export default async function CaixasPedidoPage({ params }: { params: Promise<{ i
     .eq('pedido_id', pedido.id)
     .eq('empresa_id', me!.empresa_id)
     .order('numero')
+
+  const caixaSelecionada = (caixas || []).find((caixa) => caixa.id === caixaDestacada) || null
+  const { data: composicaoRows } = caixaSelecionada
+    ? await supabase
+        .from('com_caixa_itens')
+        .select(
+          'quantidade, pedido_item:com_pedido_itens!pedido_item_id(descricao, sku:cad_skus!sku_id(codigo))',
+        )
+        .eq('empresa_id', me!.empresa_id)
+        .eq('caixa_id', caixaSelecionada.id)
+    : { data: [] }
+  const fornecedor = Array.isArray(pedido.fornecedor) ? pedido.fornecedor[0] : pedido.fornecedor
+  const composicao = caixaSelecionada
+    ? {
+        codigo: caixaSelecionada.codigo,
+        status: caixaSelecionada.status,
+        pedidoNumero: pedido.numero,
+        fornecedor: fornecedor?.nome || '—',
+        itens: (composicaoRows || []).map((row) => {
+          const item = Array.isArray(row.pedido_item) ? row.pedido_item[0] : row.pedido_item
+          const sku = item && (Array.isArray(item.sku) ? item.sku[0] : item.sku)
+          return {
+            sku: sku?.codigo || '—',
+            descricao: item?.descricao || '—',
+            quantidade: row.quantidade == null ? null : Number(row.quantidade),
+          }
+        }),
+      }
+    : null
 
   const podeConferir =
     pedidoRecebivel(pedido.status) &&
@@ -82,7 +118,13 @@ export default async function CaixasPedidoPage({ params }: { params: Promise<{ i
           Voltar
         </Link>
       </div>
-      <CaixasPainel pedidoId={pedido.id} caixas={caixas || []} podeConferir={podeConferir} />
+      <CaixasPainel
+        pedidoId={pedido.id}
+        caixas={caixas || []}
+        podeConferir={podeConferir}
+        caixaDestacada={caixaDestacada || ''}
+        composicao={composicao}
+      />
     </div>
   )
 }

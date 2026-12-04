@@ -40,6 +40,7 @@ export const SKU_FORM_SECTIONS = [
   { id: 'unidades', label: 'Unidades', hint: 'UM venda, compra e estoque' },
   { id: 'comercial', label: 'Comercial', hint: 'Preços e moeda' },
   { id: 'estoque', label: 'Estoque', hint: 'Reposição, lote/validade e fornecedor' },
+  { id: 'armazenagem', label: 'Armazenagem', hint: 'Local padrão sugerido' },
   { id: 'fiscal', label: 'Fiscal', hint: 'Legado · PIS/COFINS · Reforma' },
 ] as const
 
@@ -70,6 +71,7 @@ export type SkuRecord = {
   estoque_maximo?: number | string | null
   lead_time_dias?: number | string | null
   fornecedor_padrao_id?: string | null
+  local_padrao_id?: string | null
   ncm?: string | null
   cest?: string | null
   origem_mercadoria?: string | null
@@ -164,6 +166,7 @@ export function skuPayloadFromForm(formData: FormData) {
     estoque_maximo: num(formData, 'estoque_maximo'),
     lead_time_dias: int(formData, 'lead_time_dias'),
     fornecedor_padrao_id: str(formData, 'fornecedor_padrao_id'),
+    local_padrao_id: str(formData, 'local_padrao_id'),
     ncm: str(formData, 'ncm'),
     cest: str(formData, 'cest'),
     origem_mercadoria: str(formData, 'origem_mercadoria'),

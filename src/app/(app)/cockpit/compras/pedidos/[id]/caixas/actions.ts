@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
+import { normalizarCodigoCaixa } from '@/lib/compras/caixas-atlas.mjs'
 import { divergenciaQuantidade } from '@/lib/compras/divergencia'
 import { espelharPedidoFunil } from '@/lib/compras/espelhar-funil'
 import { hasPermission } from '@/utils/permissions'
@@ -71,16 +72,21 @@ export async function cancelarCaixa(caixaId: string) {
 export async function buscarCaixa(codigo: string) {
   const { error, me } = await gate()
   if (error || !me) return { error: error || 'Sem permissão.' }
+  const normalizado = normalizarCodigoCaixa(codigo)
+  if (!normalizado) return { error: 'Informe o código da caixa.' }
   const supabase = await createClient()
   const { data } = await supabase
     .from('com_caixas')
     .select('id, pedido_id, status')
     .eq('empresa_id', me.empresa_id)
-    .eq('codigo', codigo.trim().toUpperCase())
-    .maybeSingle()
-  if (!data) return { error: 'Caixa não encontrada.' }
-  if (data.status === 'cancelada') return { error: 'Esta caixa foi cancelada. O número não reabre.' }
-  return { ok: true as const, id: data.id as string, pedidoId: data.pedido_id as string }
+    .eq('codigo', normalizado)
+    .limit(2)
+  if (!data?.length) return { error: `Nenhuma caixa ${normalizado} nesta empresa.` }
+  if (data.length > 1) {
+    return { error: `O código ${normalizado} está em mais de um pedido. A pesquisa não escolheu um deles.` }
+  }
+  if (data[0].status === 'cancelada') return { error: 'Esta caixa foi cancelada. O número não reabre.' }
+  return { ok: true as const, id: data[0].id as string, pedidoId: data[0].pedido_id as string }
 }
 
 export async function lerCaixa(input: {

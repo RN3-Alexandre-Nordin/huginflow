@@ -3,6 +3,7 @@ import { BarChart3, Lock } from 'lucide-react'
 import BackTextButton from '@/components/BackTextButton'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
+import { createClient } from '@/utils/supabase/server'
 import { COMPRAS_REPORTS } from '@/lib/compras/relatorios/catalog'
 
 export const metadata = { title: 'Relatórios de Compras | HuginFlow' }
@@ -27,6 +28,15 @@ export default async function ComprasRelatoriosPage() {
     )
   }
 
+  const supabase = await createClient()
+  const { data: cfg } = await supabase
+    .from('com_config')
+    .select('planilha_pedido_modelo')
+    .eq('empresa_id', me?.empresa_id ?? '')
+    .maybeSingle()
+  const atlas = cfg?.planilha_pedido_modelo === 'atlas'
+  const reports = COMPRAS_REPORTS.filter((r) => !r.atlasOnly || atlas)
+
   return (
     <div className="space-y-8 pb-20">
       <div>
@@ -39,7 +49,7 @@ export default async function ComprasRelatoriosPage() {
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {COMPRAS_REPORTS.map((r) => {
+        {reports.map((r) => {
           const Icon = r.icon
           return (
             <Link

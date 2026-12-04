@@ -38,6 +38,7 @@ export async function createLocal(formData: FormData) {
   let ehPrincipal = formData.get('eh_principal') === 'on' || formData.get('eh_principal') === 'true'
   const departamentoId = (formData.get('departamento_id') as string) || null
   const ativo = formData.get('ativo') !== 'false'
+  const temporario = formData.get('temporario') === 'true' || formData.get('temporario') === 'on'
 
   if (!codigo) return { error: 'Informe o código do local.' }
   if (!nome) return { error: 'Informe o nome do local.' }
@@ -75,6 +76,7 @@ export async function createLocal(formData: FormData) {
       eh_principal: ehPrincipal,
       departamento_id: departamentoId || null,
       ativo,
+      temporario,
       updated_at: new Date().toISOString(),
     },
   ])
@@ -105,6 +107,7 @@ export async function updateLocal(id: string, formData: FormData) {
   let ehPrincipal = formData.get('eh_principal') === 'on' || formData.get('eh_principal') === 'true'
   const departamentoId = (formData.get('departamento_id') as string) || null
   const ativo = formData.get('ativo') !== 'false'
+  const temporario = formData.get('temporario') === 'true' || formData.get('temporario') === 'on'
 
   if (!codigo) return { error: 'Informe o código do local.' }
   if (!nome) return { error: 'Informe o nome do local.' }
@@ -135,6 +138,7 @@ export async function updateLocal(id: string, formData: FormData) {
       eh_principal: ehPrincipal,
       departamento_id: departamentoId || null,
       ativo,
+      temporario,
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
@@ -222,6 +226,44 @@ export async function deleteLocal(id: string) {
 
   revalidatePath(LIST_PATH)
   return { success: true }
+}
+
+export async function criarLocalPorCodigo(input: { codigo: string; nome?: string }) {
+  const me = await getMyProfile()
+  if (!canManageLocais(me, 'create')) {
+    return { error: 'Sem permissão para criar locais de estoque.' }
+  }
+  const empresaId = me?.empresa_id ?? ''
+  if (!empresaId) return { error: 'Empresa não identificada.' }
+  const codigo = String(input.codigo || '').trim().toUpperCase()
+  if (!codigo) return { error: 'Informe o código do local.' }
+  if (codigo === 'TERCEIROS') {
+    return { error: 'O código TERCEIROS é reservado ao sistema.' }
+  }
+  const supabase = await createClient()
+  if (codigo === 'BRANCO') {
+    const { error } = await supabase.rpc('est_garantir_locais_padrao', { p_empresa_id: empresaId })
+    if (error) return { error: error.message }
+    revalidatePath(LIST_PATH)
+    return { success: true as const, codigo }
+  }
+  const { error } = await supabase.from('cad_locais_estoque').insert([
+    {
+      empresa_id: empresaId,
+      codigo,
+      nome: String(input.nome || codigo).trim() || codigo,
+      tipo: 'almoxarifado',
+      eh_principal: false,
+      ativo: true,
+      updated_at: new Date().toISOString(),
+    },
+  ])
+  if (error) {
+    if (error.code === '23505') return { success: true as const, codigo }
+    return { error: error.message }
+  }
+  revalidatePath(LIST_PATH)
+  return { success: true as const, codigo }
 }
 
 export async function criarLocalBrancoRapido() {

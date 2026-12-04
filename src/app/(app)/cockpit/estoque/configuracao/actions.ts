@@ -4,6 +4,8 @@ import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { hasPermission } from '@/utils/permissions'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
+import { getEmpresaAddons } from '@/lib/addons/entitlements'
+import { validarReqPlanilhaAdapter } from '@/lib/estoque/requisicao-planilha/adapter-preferencia'
 
 const CONFIG_PATH = '/cockpit/estoque/configuracao'
 
@@ -42,6 +44,7 @@ export async function saveEstoqueConfig(formData: FormData) {
   const reqPlanilhaAutoAtender =
     formData.get('req_planilha_auto_atender') === 'on' ||
     formData.get('req_planilha_auto_atender') === 'true'
+  const reqPlanilhaAdapterBruto = (formData.get('req_planilha_adapter') as string) || ''
   const aprovacaoViaWorkflow = formData.get('aprovacao_via_workflow') === 'on' || formData.get('aprovacao_via_workflow') === 'true'
   const aprovacaoFunilId = (formData.get('aprovacao_funil_id') as string) || null
   const aprovacaoEstagioId = (formData.get('aprovacao_estagio_id') as string) || null
@@ -76,6 +79,9 @@ export async function saveEstoqueConfig(formData: FormData) {
   }
 
   const supabase = await createClient()
+  const addons = await getEmpresaAddons(empresaId)
+  const adapterValidado = validarReqPlanilhaAdapter(reqPlanilhaAdapterBruto, addons)
+  if (!adapterValidado.ok) return { error: adapterValidado.error }
 
   if (reqAprovacaoAtiva && reqAprovadorUsuarioId) {
     const { data: aprovadorOk } = await supabase
@@ -112,6 +118,7 @@ export async function saveEstoqueConfig(formData: FormData) {
       nfe_xml_local_padrao_id: nfeXmlLocalPadraoId || null,
       req_saldo_insuficiente_modo: reqSaldoModo,
       req_planilha_auto_atender: reqPlanilhaAutoAtender,
+      req_planilha_adapter: adapterValidado.codigo,
       req_aprovacao_ativa: reqAprovacaoAtiva,
       req_aprovador_usuario_id: reqAprovacaoAtiva ? reqAprovadorUsuarioId : null,
       req_aprovacao_valor_minimo: reqAprovacaoValorMinimo,
