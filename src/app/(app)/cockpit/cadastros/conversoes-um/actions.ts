@@ -13,7 +13,10 @@ async function resolveEmpresaId(me: Awaited<ReturnType<typeof getMyProfile>>) {
   return me?.empresa_id ?? ''
 }
 
-export async function createConversaoUm(formData: FormData) {
+/** Valida e grava conversão. Sem redirect — o caller decide o fluxo. */
+async function salvarConversaoUm(
+  formData: FormData,
+): Promise<{ error: string } | { ok: true }> {
   const me = await getMyProfile()
   if (!hasPermission(me, 'skus', 'create') && !hasPermission(me, 'skus', 'edit')) {
     return { error: 'Sem permissão para criar conversões.' }
@@ -75,8 +78,19 @@ export async function createConversaoUm(formData: FormData) {
   }
 
   revalidatePath(LIST_PATH)
+  return { ok: true }
+}
+
+export async function createConversaoUm(formData: FormData) {
+  const res = await salvarConversaoUm(formData)
+  if ('error' in res) return res
   const voltar = String(formData.get('return_to') || '')
   redirect(voltar.startsWith('/cockpit/') && !voltar.startsWith('//') ? voltar : LIST_PATH)
+}
+
+/** Fluxo modal (importação de NF-e): mesmo cadastro, sem redirect. */
+export async function createConversaoUmInline(formData: FormData) {
+  return salvarConversaoUm(formData)
 }
 
 export async function updateConversaoUm(id: string, formData: FormData) {

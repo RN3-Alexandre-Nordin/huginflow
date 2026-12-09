@@ -16,6 +16,7 @@ import {
   UserPlus,
   Link2,
   Plus,
+  X,
 } from 'lucide-react'
 import { parseNfeXmlAction, criarEntradaNfeXmlAction } from '../actions'
 import {
@@ -29,6 +30,8 @@ import {
 import type { NfeXmlParsed, NfeXmlItem } from '@/lib/estoque/parser-nfe-xml'
 import type { ItemEntradaValidado } from '@/lib/estoque/tipos'
 import SearchableSelect from '@/components/SearchableSelect'
+import ConversaoUmForm from '@/components/skus/ConversaoUmForm'
+import { createConversaoUmInline } from '@/app/(app)/cockpit/cadastros/conversoes-um/actions'
 import { SKU_UNIDADES } from '@/lib/skus/constants'
 
 interface Pessoa {
@@ -99,6 +102,7 @@ export function ImportXmlForm({
   const [loteOverrides, setLoteOverrides] = useState<Record<number, LoteOverride>>({})
   const [linhas, setLinhas] = useState<LinhaStatus[]>([])
   const [resolvendoLinha, setResolvendoLinha] = useState<number | null>(null)
+  const [conversaoLinha, setConversaoLinha] = useState<number | null>(null)
   const [modoNovoSku, setModoNovoSku] = useState(false)
   const [skuPick, setSkuPick] = useState('')
   const [skuOptions, setSkuOptions] = useState(skusIniciais)
@@ -163,6 +167,7 @@ export function ImportXmlForm({
     setLoteOverrides({})
     setLinhas([])
     setResolvendoLinha(null)
+    setConversaoLinha(null)
 
     startTransition(async () => {
       const res = await parseNfeXmlAction(text)
@@ -304,6 +309,17 @@ export function ImportXmlForm({
       refreshPreview(pessoaId, skuOverrides, xmlContent, localId, loteOverrides)
     }
   }, [localId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (resolvendoLinha == null && conversaoLinha == null) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      if (conversaoLinha != null) setConversaoLinha(null)
+      else setResolvendoLinha(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [resolvendoLinha, conversaoLinha])
 
   function abrirResolver(linha: number, xmlItem?: NfeXmlItem) {
     setResolvendoLinha(linha)
@@ -452,6 +468,8 @@ export function ImportXmlForm({
     linhas.every((l) => l.status === 'ok')
 
   const linhaAtiva = resolvendoLinha != null ? parsedData?.itens.find((i) => i.linha === resolvendoLinha) : null
+  const linhaConversao =
+    conversaoLinha != null ? linhas.find((l) => l.linha === conversaoLinha) : null
 
   return (
     <div className="space-y-6">
@@ -882,14 +900,13 @@ export function ImportXmlForm({
                     </td>
                     <td className="py-2.5 px-3 text-right">
                       {row.erro_codigo === 'CONVERSAO_NAO_ENCONTRADA' && row.sku_id ? (
-                        <Link
-                          href={`/cockpit/cadastros/conversoes-um/novo?sku_id=${encodeURIComponent(row.sku_id)}&origem=${encodeURIComponent(row.unidade_origem || '')}&destino=${encodeURIComponent(row.unidade_estoque || '')}&voltar=${encodeURIComponent('/cockpit/estoque/entradas/xml')}`}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => setConversaoLinha(row.linha)}
                           className="text-[11px] text-[#2BAADF] hover:underline font-medium"
                         >
                           Resolver
-                        </Link>
+                        </button>
                       ) : row.status !== 'ok' &&
                         row.erro_codigo !== 'LOTE_OBRIGATORIO' &&
                         row.erro_codigo !== 'VALIDADE_OBRIGATORIA' ? (
@@ -928,153 +945,6 @@ export function ImportXmlForm({
             </table>
           </div>
 
-          {/* Painel resolver */}
-          {resolvendoLinha != null && linhaAtiva && (
-            <div className="rounded-xl border border-[#2BAADF]/25 bg-[#2BAADF]/5 p-4 space-y-4">
-              <p className="text-xs font-semibold text-white">
-                Resolver item #{resolvendoLinha} — {linhaAtiva.codigo_parceiro}
-              </p>
-              <p className="text-[11px] text-gray-400">{linhaAtiva.descricao_parceiro}</p>
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModoNovoSku(false)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border ${
-                    !modoNovoSku
-                      ? 'border-[#2BAADF]/40 bg-[#2BAADF]/15 text-[#2BAADF]'
-                      : 'border-[#ffffff12] text-gray-400'
-                  }`}
-                >
-                  <Link2 className="inline h-3 w-3 mr-1" />
-                  Apontar SKU existente
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModoNovoSku(true)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border ${
-                    modoNovoSku
-                      ? 'border-[#2BAADF]/40 bg-[#2BAADF]/15 text-[#2BAADF]'
-                      : 'border-[#ffffff12] text-gray-400'
-                  }`}
-                >
-                  <Plus className="inline h-3 w-3 mr-1" />
-                  Cadastrar SKU novo
-                </button>
-              </div>
-
-              {!modoNovoSku ? (
-                <div className="space-y-3">
-                  <SearchableSelect
-                    value={skuPick}
-                    onChange={setSkuPick}
-                    onQueryChange={agendarBuscaSku}
-                    placeholder="Buscar SKU interno…"
-                    options={skuOptions.map((s) => ({
-                      value: s.id,
-                      label: `${s.codigo} — ${s.nome}`,
-                      searchText: `${s.codigo} ${s.nome}`,
-                    }))}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleVincularSku}
-                    disabled={!skuPick || isPending}
-                    className="rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
-                  >
-                    Gravar de-para e resolver
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] text-gray-500 uppercase">Código SKU</label>
-                    <input
-                      value={novoCodigo}
-                      onChange={(e) => setNovoCodigo(e.target.value)}
-                      className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-gray-500 uppercase">Nome</label>
-                    <input
-                      value={novoNome}
-                      onChange={(e) => setNovoNome(e.target.value)}
-                      className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-gray-500 uppercase">
-                      UM na NF-e (origem)
-                    </label>
-                    <input
-                      value={linhaAtiva.unidade_origem}
-                      disabled
-                      className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff10] rounded-xl px-3 py-2 text-xs text-gray-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-gray-500 uppercase">
-                      UM estoque (confirmar) *
-                    </label>
-                    <select
-                      value={novoUmEstoque}
-                      onChange={(e) => setNovoUmEstoque(e.target.value)}
-                      className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
-                    >
-                      {[linhaAtiva.unidade_origem, ...SKU_UNIDADES]
-                        .filter((v, i, a) => a.indexOf(v) === i)
-                        .map((u) => (
-                          <option key={u} value={u}>
-                            {u}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                  {novoUmEstoque.toUpperCase() !== linhaAtiva.unidade_origem.toUpperCase() && (
-                    <div className="md:col-span-2">
-                      <label className="text-[10px] text-gray-500 uppercase">
-                        Fator: 1 {linhaAtiva.unidade_origem} = ? {novoUmEstoque}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={novoFator}
-                        onChange={(e) => setNovoFator(e.target.value)}
-                        className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                  )}
-                  <div className="md:col-span-2 text-[10px] text-gray-500">
-                    Do XML: NCM {linhaAtiva.ncm || '—'}
-                    {linhaAtiva.codigo_barras ? ` · EAN ${linhaAtiva.codigo_barras}` : ''}
-                    {linhaAtiva.cest ? ` · CEST ${linhaAtiva.cest}` : ''}
-                    {linhaAtiva.valor_unitario
-                      ? ` · Custo sugerido ${linhaAtiva.valor_unitario.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
-                      : ''}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCriarSku}
-                    disabled={isPending || !novoNome.trim()}
-                    className="md:col-span-2 rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
-                  >
-                    Criar SKU + de-para e resolver
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setResolvendoLinha(null)}
-                className="text-[11px] text-gray-500 hover:text-white"
-              >
-                Fechar
-              </button>
-            </div>
-          )}
-
           <div>
             <label className="text-xs text-gray-400">Justificativa do lote</label>
             <input
@@ -1108,6 +978,248 @@ export function ImportXmlForm({
             )}
             Efetivar entrada
           </button>
+        </div>
+      )}
+
+      {resolvendoLinha != null && linhaAtiva && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setResolvendoLinha(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resolver-sku-titulo"
+            className="max-h-[85vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-xl border border-[#2BAADF]/25 bg-[#111111] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p id="resolver-sku-titulo" className="text-xs font-semibold text-white">
+                  Resolver item #{resolvendoLinha} — {linhaAtiva.codigo_parceiro}
+                </p>
+                <p className="mt-1 text-[11px] text-gray-400">{linhaAtiva.descricao_parceiro}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResolvendoLinha(null)}
+                className="rounded-lg p-2 text-gray-500 hover:bg-[#ffffff08] hover:text-white"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setModoNovoSku(false)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border ${
+                  !modoNovoSku
+                    ? 'border-[#2BAADF]/40 bg-[#2BAADF]/15 text-[#2BAADF]'
+                    : 'border-[#ffffff12] text-gray-400'
+                }`}
+              >
+                <Link2 className="inline h-3 w-3 mr-1" />
+                Apontar SKU existente
+              </button>
+              <button
+                type="button"
+                onClick={() => setModoNovoSku(true)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border ${
+                  modoNovoSku
+                    ? 'border-[#2BAADF]/40 bg-[#2BAADF]/15 text-[#2BAADF]'
+                    : 'border-[#ffffff12] text-gray-400'
+                }`}
+              >
+                <Plus className="inline h-3 w-3 mr-1" />
+                Cadastrar SKU novo
+              </button>
+            </div>
+
+            {!modoNovoSku ? (
+              <div className="space-y-3">
+                <SearchableSelect
+                  value={skuPick}
+                  onChange={setSkuPick}
+                  onQueryChange={agendarBuscaSku}
+                  placeholder="Buscar SKU interno…"
+                  options={skuOptions.map((s) => ({
+                    value: s.id,
+                    label: `${s.codigo} — ${s.nome}`,
+                    searchText: `${s.codigo} ${s.nome}`,
+                  }))}
+                />
+                <button
+                  type="button"
+                  onClick={handleVincularSku}
+                  disabled={!skuPick || isPending}
+                  className="rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                >
+                  Gravar de-para e resolver
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-gray-500 uppercase">Código SKU</label>
+                  <input
+                    value={novoCodigo}
+                    onChange={(e) => setNovoCodigo(e.target.value)}
+                    className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-gray-500 uppercase">Nome</label>
+                  <input
+                    value={novoNome}
+                    onChange={(e) => setNovoNome(e.target.value)}
+                    className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-gray-500 uppercase">
+                    UM na NF-e (origem)
+                  </label>
+                  <input
+                    value={linhaAtiva.unidade_origem}
+                    disabled
+                    className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff10] rounded-xl px-3 py-2 text-xs text-gray-400"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-gray-500 uppercase">
+                    UM estoque (confirmar) *
+                  </label>
+                  <select
+                    value={novoUmEstoque}
+                    onChange={(e) => setNovoUmEstoque(e.target.value)}
+                    className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
+                  >
+                    {[linhaAtiva.unidade_origem, ...SKU_UNIDADES]
+                      .filter((v, i, a) => a.indexOf(v) === i)
+                      .map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {novoUmEstoque.toUpperCase() !== linhaAtiva.unidade_origem.toUpperCase() && (
+                  <div className="md:col-span-2">
+                    <label className="text-[10px] text-gray-500 uppercase">
+                      Fator: 1 {linhaAtiva.unidade_origem} = ? {novoUmEstoque}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={novoFator}
+                      onChange={(e) => setNovoFator(e.target.value)}
+                      className="w-full mt-1 bg-[#0A0A0A] border border-[#ffffff15] rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                )}
+                <div className="md:col-span-2 text-[10px] text-gray-500">
+                  Do XML: NCM {linhaAtiva.ncm || '—'}
+                  {linhaAtiva.codigo_barras ? ` · EAN ${linhaAtiva.codigo_barras}` : ''}
+                  {linhaAtiva.cest ? ` · CEST ${linhaAtiva.cest}` : ''}
+                  {linhaAtiva.valor_unitario
+                    ? ` · Custo sugerido ${linhaAtiva.valor_unitario.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+                    : ''}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCriarSku}
+                  disabled={isPending || !novoNome.trim()}
+                  className="md:col-span-2 rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                >
+                  Criar SKU + de-para e resolver
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setResolvendoLinha(null)}
+              className="text-[11px] text-gray-500 hover:text-white"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {conversaoLinha != null && linhaConversao?.sku_id && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setConversaoLinha(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resolver-conversao-titulo"
+            className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#2BAADF]/25 bg-[#111111] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <p id="resolver-conversao-titulo" className="text-xs font-semibold text-white">
+                  Conversão de UM — item #{conversaoLinha}
+                </p>
+                <p className="mt-1 text-[11px] text-gray-400">
+                  {linhaConversao.sku_codigo || linhaConversao.codigo_parceiro}
+                  {linhaConversao.sku_nome ? ` — ${linhaConversao.sku_nome}` : ''}
+                  {' · '}
+                  {linhaConversao.unidade_origem} → {linhaConversao.unidade_estoque || 'estoque'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConversaoLinha(null)}
+                className="rounded-lg p-2 text-gray-500 hover:bg-[#ffffff08] hover:text-white"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ConversaoUmForm
+              key={`${conversaoLinha}-${linhaConversao.sku_id}`}
+              mode="create"
+              skus={[
+                {
+                  id: linhaConversao.sku_id,
+                  codigo: linhaConversao.sku_codigo || linhaConversao.codigo_parceiro || 'SKU',
+                  nome: linhaConversao.sku_nome || linhaConversao.xml?.descricao_parceiro || 'Item da NF-e',
+                },
+              ]}
+              knownUnits={[
+                ...SKU_UNIDADES,
+                linhaConversao.unidade_origem,
+                linhaConversao.unidade_estoque || '',
+              ]}
+              initial={{
+                sku_id: linhaConversao.sku_id,
+                unidade_origem: linhaConversao.unidade_origem,
+                unidade_destino: linhaConversao.unidade_estoque || '',
+                fator_conversao: '',
+              }}
+              action={createConversaoUmInline}
+              cancelHref="/cockpit/estoque/entradas/xml"
+              submitLabel="Cadastrar conversão"
+              onCancel={() => setConversaoLinha(null)}
+              onSuccess={() => {
+                setConversaoLinha(null)
+                setFeedback({
+                  tipo: 'sucesso',
+                  texto: 'Conversão cadastrada. A linha foi revalidada.',
+                })
+                if (pessoaId) {
+                  refreshPreview(pessoaId, skuOverrides, xmlContent, localId, loteOverrides)
+                }
+              }}
+            />
+          </div>
         </div>
       )}
     </div>

@@ -21,10 +21,12 @@ type Props = {
     unidade_destino?: string
     fator_conversao?: number | string | null
   } | null
-  action: (formData: FormData) => Promise<{ error?: string } | void>
+  action: (formData: FormData) => Promise<{ error?: string; ok?: boolean } | void>
   cancelHref: string
   submitLabel: string
   returnTo?: string
+  onCancel?: () => void
+  onSuccess?: () => void
 }
 
 export default function ConversaoUmForm({
@@ -36,6 +38,8 @@ export default function ConversaoUmForm({
   cancelHref,
   submitLabel,
   returnTo,
+  onCancel,
+  onSuccess,
 }: Props) {
   const [escopo, setEscopo] = useState<'generica' | 'especifica'>(
     initial?.sku_id ? 'especifica' : 'generica',
@@ -46,6 +50,7 @@ export default function ConversaoUmForm({
       if (escopo === 'generica') formData.set('sku_id', '')
       const result = await action(formData)
       if (result && 'error' in result && result.error) return { error: result.error }
+      if (result && 'ok' in result && result.ok) onSuccess?.()
       return null
     },
     null,
@@ -170,12 +175,22 @@ export default function ConversaoUmForm({
         </p>
 
         <div className="flex justify-end gap-2 border-t border-[#ffffff0a] pt-4">
-          <Link
-            href={cancelHref}
-            className="inline-flex h-10 items-center rounded-lg border border-[#ffffff12] px-4 text-sm font-medium text-gray-300 hover:bg-[#ffffff08] hover:text-white"
-          >
-            Cancelar
-          </Link>
+          {onCancel ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex h-10 items-center rounded-lg border border-[#ffffff12] px-4 text-sm font-medium text-gray-300 hover:bg-[#ffffff08] hover:text-white"
+            >
+              Cancelar
+            </button>
+          ) : (
+            <Link
+              href={cancelHref}
+              className="inline-flex h-10 items-center rounded-lg border border-[#ffffff12] px-4 text-sm font-medium text-gray-300 hover:bg-[#ffffff08] hover:text-white"
+            >
+              Cancelar
+            </Link>
+          )}
           <button
             type="submit"
             disabled={isPending}
