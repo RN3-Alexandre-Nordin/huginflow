@@ -37,6 +37,7 @@ import {
   ArrowUpRight,
   Tags,
   ShoppingCart,
+  Printer,
   Receipt,
   Undo2,
   FileSpreadsheet,
@@ -50,6 +51,8 @@ export type CockpitNavItem = {
   icon: LucideIcon
   rn3Only?: boolean
   adminOnly?: boolean
+  /** Administrador do grupo da própria empresa. Não usa role_global nem a matriz RBAC. */
+  empresaAdminOnly?: boolean
   permissionModule?: string
   permissionAny?: string[]
   addon?: string
@@ -127,7 +130,7 @@ export const cadastrosHubCards: CockpitNavItem[] = [
     href: '/cockpit/crm/leads',
     icon: Inbox,
     permissionModule: 'leads',
-    addonsAny: ['workflow', 'omni'],
+    addonsAny: ['cadastros'],
     description: 'Clientes, fornecedores, leads e demais papéis',
     testId: 'hub-card-pessoas',
   },
@@ -396,6 +399,22 @@ export const administracaoHubCards: CockpitNavItem[] = [
     permissionModule: 'departamentos',
     description: 'Organograma / centro de custo',
     testId: 'hub-card-departamentos',
+  },
+  {
+    name: 'Estações',
+    href: '/cockpit/configuracoes/impressao/estacoes',
+    icon: Printer,
+    empresaAdminOnly: true,
+    description: 'Gestão de impressão — cadastro das estações',
+    testId: 'hub-card-impressao-estacoes',
+  },
+  {
+    name: 'Impressoras',
+    href: '/cockpit/configuracoes/impressao/impressoras',
+    icon: Printer,
+    empresaAdminOnly: true,
+    description: 'Gestão de impressão — cadastro das impressoras',
+    testId: 'hub-card-impressao-impressoras',
   },
 ]
 
@@ -763,9 +782,11 @@ export function filterNavItems(
   isAdminOrSuperAdmin: boolean,
   navPermissions: Record<string, boolean>,
   empresaAddons?: Record<string, boolean> | null,
+  options?: { empresaGrupoAdmin?: boolean },
 ): CockpitNavItem[] {
   return items.filter((item) => {
     if (item.rn3Only && !isSuperAdmin) return false
+    if (item.empresaAdminOnly && !options?.empresaGrupoAdmin) return false
     if (item.adminOnly && !isAdminOrSuperAdmin) return false
     if (!navItemAllowedByPermission(item, navPermissions)) return false
     if (!navItemAllowedByAddon(item, empresaAddons, isSuperAdmin)) return false

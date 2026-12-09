@@ -221,10 +221,55 @@ Specs: `e2e/core/entitlements.spec.ts` (já na suíte Playwright do `test:agent:
 
 | ID | O que valida | Aceite / spec | Status |
 |----|--------------|---------------|--------|
-| UI-EST-REQ-01 | Requisição manual: requisitante Pessoas + itens SKU/qtd | §10 · §16.16 | `planejado` `fase-6` `ui` |
+| UI-EST-REQ-01 | Requisição manual: requisitante Pessoas + itens SKU/qtd | §10 · §16.16 | `coberto` `fase-6` `ui` — passou no DEV em 2026-11-17 (`REQ-20261117-0003`) |
 | UI-EST-REQ-02 | Import planilha (Hugin e/ou adapter ATC se addon); origem rastreável | §10.8 · hist. adapter | `planejado` `fase-6` `ui` |
-| UI-EST-REQ-03 | Fila aprovação interna (aprovador config / admin); auditoria | §10.5 | `planejado` `fase-6` `ui` |
+| UI-EST-REQ-03 | Fila aprovação interna (aprovador config / admin); auditoria | §10.5 | `implementado` `fase-6` `ui` — criação e envio passaram; fila, aprovação, rejeição e bloqueio sem permissão bloqueados em 2026-11-17 |
 | UI-EST-REQ-04 | Atendimento gera `saida`/`origem=requisicao` e respeita `req_saldo_insuficiente_modo` | §10.4 · §16.17–19 | `planejado` `fase-6` `ui` |
+
+#### 4.4.5.1 Pacote 5.1 — testes permanentes do ciclo manual
+
+Unitários e Postgres embarcado. Não substituem `UI-EST-REQ-*` nem Supabase DEV.
+
+| ID | Objetivo | Nível | Arquivo | Resultado | Pendência |
+|----|----------|-------|---------|-----------|-----------|
+| UNIT-EST-REQ-51-01 | Criação manual chama `est_criar_requisicao` com empresa, solicitante, itens e modo `enviar`, sem INSERT direto | unitário | `src/lib/estoque/requisicao-ciclo-manual.test.mjs` | passou em 2026-11-17 | UI-EST-REQ-01 na interface |
+| UNIT-EST-REQ-51-02 | Falha da RPC de criação vira mensagem e não grava tabelas | unitário | mesmo arquivo | passou | mensagem na tela (Playwright) |
+| UNIT-EST-REQ-51-03 | Action de transição usa `est_transicionar_requisicao` | contrato de fonte | mesmo arquivo | passou | UI-EST-REQ-03 |
+| UNIT-EST-REQ-51-04 | Modo `enviar` no SQL grava solicitante, item e `pendente_aprovacao` | Postgres embarcado | mesmo arquivo | passou | Supabase DEV |
+| UNIT-EST-REQ-51-05 | Envio de rascunho válido; repetição não altera status nem auditoria | Postgres embarcado | mesmo arquivo | passou | UI-EST-REQ-03 |
+| UNIT-EST-REQ-51-06 | Aprovador configurado aprova; operador sem papel não rejeita | Postgres embarcado | mesmo arquivo | passou | fila na interface |
+| UNIT-EST-REQ-51-07 | Rejeição grava `aprovacao_resultado` e aprovador; cancelada não muda | Postgres embarcado | mesmo arquivo | passou | motivo livre não existe na RPC |
+| UNIT-EST-REQ-51-08 | UPDATE direto de status bloqueado; transição inválida não grava estado intermediário | Postgres embarcado | mesmo arquivo | passou | RLS real no Supabase DEV |
+
+Dúvida registrada: a RPC `est_transicionar_requisicao(uuid, uuid, text)` não recebe motivo textual de rejeição. A interface só confirma a decisão. O teste confere `aprovacao_resultado = rejeitada` e `aprovador_usuario_id`. Não há expectativa de texto livre.
+
+#### 4.4.5.2 Pacote 5.1 — execução de 2026-11-17 (interface)
+
+Ambiente autorizado: Supabase DEV `vujqukqsfwmoezwyuoum`, tenant `415854c0-84a4-489f-a357-2cc0142b6b65` (Monte Sinai Atacado), app `http://localhost:3000`. `.env` aponta produção e não foi usado: o Playwright carrega `.env.local` primeiro e `assertDevTestTarget` recusa outro project ref. Produção não foi acessada.
+
+A primeira passagem da interface falhou na RPC (`COALESCE types text[] and jsonb cannot be matched`). A RPC foi alinhada a `crm_leads.papeis text[]` em `20261117121500_est_criar_requisicao_papeis_text.sql`. A repetição abaixo usa essa versão.
+
+| ID | Resultado nesta execução | Evidência |
+|----|--------------------------|-----------|
+| UNIT suíte `test:unit:estoque` | 82 testes, 82 aprovados, 0 falhas | 2026-11-17, após a correção de `papeis` |
+| UI-EST-REQ-01 | passou | `REQ-20261117-0003`, observação `HF-P51-1794931002773`, status `rascunho`, origem `manual`. Número, requisitante, solicitante da auditoria, observação e SKU conferidos na tela |
+| UI-EST-REQ-03 criação | passou | Rascunho próprio `HF-P51-APR-1794931006919`, depois `REQ-20261117-0004` |
+| UI-EST-REQ-03 envio | passou | Envio persistiu status `aprovada` porque `req_aprovacao_ativa` está `false`. `aprovacao_resultado` e aprovador ficaram nulos |
+| UI-EST-REQ-03 fila | bloqueado | Aprovação interna desligada. Tenant compartilhado (6 empresas no DEV, incluindo Monte Sinai Atacado). Flag não alterada |
+| UI-EST-REQ-03 aprovação | bloqueado | Depende da fila |
+| UI-EST-REQ-03 rejeição | bloqueado | Botão Rejeitar só existe em `pendente_aprovacao` |
+| UI-EST-REQ-03 auditoria da decisão | bloqueado | Não houve decisão manual |
+| UI-EST-REQ-03 usuário sem permissão | bloqueado | `TEST_EMAIL_SEM_APROVACAO` e `TEST_PASSWORD_SEM_APROVACAO` ausentes. Nenhuma conta criada |
+
+Correções desta passagem ficaram em `e2e/core/estoque.spec.ts`: status no cabeçalho da requisição, requisitante e solicitante no bloco de metadados, SKU na célula da tabela. Nenhuma regra de negócio, RPC, permissão ou `est_config` foi alterada nesta etapa.
+
+Pendências para encerrar o Pacote 5.1:
+
+- Autorizar, num tenant isolado de homologação, ligar `req_aprovacao_ativa` (valor original `false`, aprovador `null`, mínimo `0`) e repetir fila, aprovação e rejeição.
+- Informar uma conta já existente sem permissão de aprovador (`TEST_EMAIL_SEM_APROVACAO` / `TEST_PASSWORD_SEM_APROVACAO`), sem criar usuário nesta etapa.
+- A rejeição não tem motivo livre na interface nem na RPC. O aceite continua sendo `aprovacao_resultado = rejeitada` e `aprovador_usuario_id`.
+
+O Pacote 5.1 não está concluído: os cenários obrigatórios de fila, aprovação, rejeição e bloqueio sem permissão continuam bloqueados.
 
 #### 4.4.6 Scripts / API (mutáveis, tenant-safe)
 

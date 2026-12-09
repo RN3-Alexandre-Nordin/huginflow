@@ -6,6 +6,7 @@ import {
 } from '@/app/(app)/cockpit/cockpit-nav'
 import { getEmpresaAddons } from '@/lib/addons/entitlements'
 import { buildCockpitNavPermissions } from '@/utils/cockpit-nav-permissions'
+import { grupoAdminDaEmpresa } from '@/lib/estoque/aprovacao-requisicao'
 
 export const metadata = { title: 'Administração | HuginFlow' }
 
@@ -20,12 +21,13 @@ export default async function AdministracaoHubPage() {
     isSuperAdmin || me?.role_global === 'admin',
     buildCockpitNavPermissions(me),
     empresaAddons,
+    { empresaGrupoAdmin: grupoAdminDaEmpresa(me) },
   )
 
   return (
     <ModuleHub
       title="Administração"
-      description="Governança do tenant: acesso, grupos e organograma."
+      description="Governança do tenant: acesso, grupos, organograma e gestão de impressão."
       cards={cards}
       emptyMessage="Sem permissão para áreas de administração."
     />

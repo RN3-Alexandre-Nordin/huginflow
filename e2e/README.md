@@ -43,11 +43,11 @@ sem enviar um ticket e sem deixar dados residuais no Bifrost.
 **Entitlements:** UI `UI-ENT-*` + `API-ENT-01` (já na suíte core).
 
 **Fase 6 (Estoque):** UI smoke `UI-EST-ADDON/NAV/LOC/CFG/SAL/CAR-01+02/REL`
-+ lote `UI-EST-LOTE-01/02` (série `UI-EST-SERIE-01` skip) em
-`e2e/core/estoque.spec.ts` + scripts `SCR-EST-*` (incl. `LOTE-01/02`, `SERIE-01` skip)
++ lote `UI-EST-LOTE-01/02` (série `UI-EST-SERIE-01` skip) e requisição
+`UI-EST-REQ-01/03` em `e2e/core/estoque.spec.ts` + scripts `SCR-EST-*`
 em `phase6-scripts.mjs`.
 Unit: `npm run test:unit:estoque` (cardex + FEFO + rastro NF-e).
-Casos UI de entrada/retirada/remessa/req ainda `planejado`. Spec:
+Casos UI de entrada, retirada e remessa ainda `planejado`. `UI-EST-REQ-01` passou no DEV em 2026-11-17. `UI-EST-REQ-03` grava e envia; fila, aprovação, rejeição e bloqueio sem permissão seguem bloqueados. Spec:
 [desenvolvimento-modulo-estoque.md](../docs/specs-aplicadas/desenvolvimento-modulo-estoque.md).
 
 

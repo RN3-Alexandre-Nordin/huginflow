@@ -91,7 +91,6 @@ export default function TestesClient({
   const [runs, setRuns] = useState<RunRow[]>(initialRuns)
   const [enabled, setEnabled] = useState(runnerEnabled)
   const [headed, setHeaded] = useState(false)
-  const [suite, setSuite] = useState<'agent-dev' | 'e2e-core'>('agent-dev')
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -206,7 +205,7 @@ export default function TestesClient({
       const res = await fetch('/api/testes/runs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ headed, suite }),
+        body: JSON.stringify({ headed, suite: 'agent-dev' }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Falha ao iniciar')
@@ -273,19 +272,10 @@ export default function TestesClient({
         <div className="flex flex-wrap items-center gap-4 justify-between">
           <div>
             <p className="text-[10px] font-black uppercase tracking-widest text-gray-500">Suite</p>
-            <select
-              value={suite}
-              onChange={(e) => setSuite(e.target.value as 'agent-dev' | 'e2e-core')}
-              disabled={isLive}
-              className="mt-1 bg-[#0A0A0A] border border-[#ffffff14] text-white text-sm font-bold rounded-lg px-3 py-2 outline-none focus:border-[#2BAADF]/50 disabled:opacity-50"
-            >
-              <option value="agent-dev">Fases 1–5 — Agente (scripts + UI)</option>
-              <option value="e2e-core">Só UI (e2e-core)</option>
-            </select>
+            <p className="mt-1 text-sm font-bold text-white">Sistema inteiro — todos os addons</p>
             <p className="text-xs text-gray-500 mt-1 max-w-sm">
-              {suite === 'agent-dev'
-                ? 'Inclui leads, canais, RBAC, isolamento tenant, menções, multi-sessão e drag de cards.'
-                : 'Apenas Playwright: login, menu, Omni, Funil, hub e chat.'}
+              Liga todos os addons na empresa de teste e roda Cadastros, Workflow, Omni, Estoque,
+              Compras, RBAC e isolamento de tenant (scripts + UI).
             </p>
           </div>
           <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
@@ -321,7 +311,7 @@ export default function TestesClient({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2BAADF] text-white text-xs font-black uppercase tracking-widest disabled:opacity-40 hover:bg-[#1A8FBF] transition-colors"
             >
               {isLive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-              Rodar {suite === 'agent-dev' ? 'Fases 1–5' : 'núcleo'}
+              Rodar sistema inteiro
             </button>
           </div>
         </div>

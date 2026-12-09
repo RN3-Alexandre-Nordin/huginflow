@@ -40,6 +40,11 @@
   ],
   "exclude": [
     "node_modules",
-    "scripts"
+    "scripts",
+    "src/lib/supabase/guard.test.ts",
+    "src/lib/supabase/guard.static.test.ts",
+    "src/lib/supabase/guard.integration.test.ts",
+    "src/lib/empresas/logo.test.ts",
+    "src/lib/empresas/form-validation.test.ts"
   ]
 }

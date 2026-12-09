@@ -4,8 +4,29 @@ Repositório canônico: **`https://github.com/RN3-Alexandre-Nordin/huginflow`** 
 
 Fluxo em **`.github/workflows/docker-publish.yml`**:
 
-1. **build-and-push** — build da imagem e push no GHCR (`ghcr.io/rn3-alexandre-nordin/huginflow:latest`)
-2. **deploy-prod** (só `main`) — SSH na VPS, `docker pull` e rolling update do service Swarm `huginflow-app_app`
+1. **build-and-push-dev** (`develop`, environment `development`) — imagem GHCR `:dev`
+2. **build-and-push-prod** (`main`, environment `production`) — imagem GHCR `:latest`
+3. **deploy-prod** (só `main`, environment `production`) — SSH na VPS, `docker pull` e rolling update do service Swarm `huginflow-app_app`
+
+## GitHub Environments
+
+O workflow referencia os environments, mas **não altera** a configuração do GitHub. Criar os environments e as regras abaixo em Settings → Environments.
+
+| Environment | Job | Branches permitidas |
+|-------------|--------------------|---------------------|
+| `development` | `build-and-push-dev` | somente `develop` |
+| `production` | `build-and-push-prod` e `deploy-prod` | somente `main` |
+
+`develop` publica a tag `:dev`. `main` publica `:latest` e só então o `deploy-prod` atualiza a VPS. `workflow_dispatch` segue a branch selecionada: o job do outro ambiente não roda.
+
+Cada job lê **apenas** secrets do próprio environment. Secret de repositório com o mesmo nome continua visível para o job; por isso os valores de DEV e de PROD precisam viver no environment correspondente, não os dois no mesmo job.
+
+| Environment | Secrets |
+|-------------|---------|
+| `development` | `NEXT_PUBLIC_SUPABASE_URL_DEV`, `NEXT_PUBLIC_SUPABASE_ANON_KEY_DEV`, `NEXT_PUBLIC_LANDING_PAGE_TOKEN_DEV` (opcional) |
+| `production` | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_LANDING_PAGE_TOKEN` (opcional), `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_SSH_PASSPHRASE` (evitar), `GHCR_PULL_TOKEN` (opcional), `BIFROST_JWT_PRIVATE_KEY` ou `BIFROST_JWT_PRIVATE_KEY_B64`, `BIFROST_JWT_PUBLIC_KEY` (opcional), `BIFROST_JWT_KID` (opcional), `BIFROST_JWT_ISSUER` (opcional) |
+
+`GITHUB_TOKEN` é do próprio runner e só autentica o push da imagem no GHCR. `SUPABASE_SERVICE_ROLE_KEY` não entra no workflow.
 
 ## Arquitetura
 

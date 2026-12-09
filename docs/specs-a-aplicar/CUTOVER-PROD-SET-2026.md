@@ -22,7 +22,7 @@
 
 ## 2. Resumo executivo deste ciclo
 
-Ainda sem entregas. Preencher aqui o que entrar na próxima versão, à medida que for homologado em DEV.
+A nota de compra passa a respeitar um percentual de discrepância de valor, configurado por empresa. Dentro do limite, a confirmação segue e o recebimento entra. Acima do limite, a nota fica `suspensa` e o estoque não se move até o grupo configurado aprovar. O de-para do XML da nota (código do fornecedor para o SKU do pedido) entra no mesmo ciclo de código, sem migration.
 
 ---
 
@@ -40,6 +40,7 @@ Executar **na ordem numérica**, no SQL Editor de produção ou via MCP Supabase
 
 | Ordem | Arquivo de Migration | Escopo / Conteúdo | Verificação pós-execução |
 |---|---|---|---|
+| 01 | `supabase/migrations/202610061600_compras_discrepancia_valor_nota.sql` | `com_config.discrepancia_valor_pct` e `discrepancia_grupo_id`. `com_notas` ganha `suspensa`, `discrepancia_pct`, `valor_pedido`, `suspensa_em`. Leitura de `com_config` também para quem lança nota. | `SELECT column_name FROM information_schema.columns WHERE table_name = 'com_config' AND column_name LIKE 'discrepancia%';` devolve as duas colunas. `INSERT` de nota com status `suspensa` passa no check. |
 | 02 | `supabase/migrations/202610211200_crm_interacoes_user_fk_set_null.sql` | FK `crm_interacoes.user_id` com `ON DELETE SET NULL`: excluir usuário não é barrado pelo histórico dele. **Aplicada em PROD em 21/10.** | `SELECT confdeltype FROM pg_constraint WHERE conname = 'crm_interacoes_user_id_fkey';` devolve `n`. |
 | 03 | `supabase/migrations/202610261300_omni_chat_indexes.sql` | Índices da lista do Omni e da checagem de acesso do operador: `crm_conversas (empresa_id, created_at desc)` e `crm_cards (empresa_id, conversa_id)`. **Aplicada em PROD em 26/10.** | `SELECT indexname FROM pg_indexes WHERE indexname IN ('idx_crm_conversas_empresa_created', 'idx_crm_cards_empresa_conversa');` devolve as duas linhas. |
 
@@ -47,7 +48,10 @@ Executar **na ordem numérica**, no SQL Editor de produção ou via MCP Supabase
 
 ## 5. Arquivos de código deste release
 
-Ainda sem lista. Registrar aqui os módulos novos ou alterados quando a versão for fechada.
+- Configuração de compras, aba Discrepância: `src/app/(app)/cockpit/compras/configuracao/`
+- Confirmação, suspensão e aprovação da nota: `src/app/(app)/cockpit/compras/notas/`
+- Cálculo do percentual: `src/lib/compras/discrepancia-valor.ts`
+- De-para do XML da nota com o SKU do pedido: `src/lib/compras/casar-xml-pedido.ts` e `src/app/(app)/cockpit/compras/notas/novo/`
 
 ---
 

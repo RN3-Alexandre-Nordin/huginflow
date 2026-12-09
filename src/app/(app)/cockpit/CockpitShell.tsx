@@ -11,6 +11,7 @@ import CockpitSidebarNav from './CockpitSidebarNav'
 import type { CockpitNavPermissions } from '@/utils/cockpit-nav-permissions'
 import CockpitUserMenu from './_components/CockpitUserMenu'
 import CockpitHelpButton from '@/components/CockpitHelpButton'
+import PrintSessionIndicator from '@/components/print-agent/PrintSessionIndicator'
 import { BackButton } from '@/components/BackButton'
 import { resolveCockpitNav } from './cockpit-nav'
 import { Menu, X } from 'lucide-react'
@@ -35,6 +36,7 @@ type Props = {
   navPermissions?: CockpitNavPermissions
   empresaAddons?: Record<string, boolean> | null
   empresaId?: string
+  mostrarImpressaoOperacional?: boolean
 }
 
 function isDesktopViewport() {
@@ -53,6 +55,7 @@ export default function CockpitShell({
   navPermissions = {},
   empresaAddons = null,
   empresaId,
+  mostrarImpressaoOperacional = false,
 }: Props) {
   const pathname = usePathname()
   const { item: navItem, isExact: isMenuEntry } = resolveCockpitNav(pathname)
@@ -194,6 +197,7 @@ export default function CockpitShell({
               navName={navItem.name}
               mustChangePassword={mustChangePassword}
               isAdminOrSuperAdmin={isAdminOrSuperAdmin}
+              mostrarImpressaoOperacional={mostrarImpressaoOperacional}
             />
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-8">{children}</div>
@@ -223,6 +227,7 @@ function CockpitShellHeader({
   navName,
   mustChangePassword,
   isAdminOrSuperAdmin,
+  mostrarImpressaoOperacional,
 }: {
   sidebarOpen: boolean
   ready: boolean
@@ -234,6 +239,7 @@ function CockpitShellHeader({
   navName: string
   mustChangePassword: boolean
   isAdminOrSuperAdmin: boolean
+  mostrarImpressaoOperacional: boolean
 }) {
   const chrome = useCockpitPageChrome()
   const title = chrome.title || navName
@@ -280,9 +286,15 @@ function CockpitShellHeader({
                     aria-hidden
                   />
                   <span className="truncate">{title}</span>
+                  {process.env.NEXT_PUBLIC_HUGINFLOW_ENV === 'development' && (
+                    <span className="rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.14em] text-amber-200/90">
+                      DEV
+                    </span>
+                  )}
                 </h1>
               </div>
               <div className="flex shrink-0 items-center gap-4">
+                {!mustChangePassword && mostrarImpressaoOperacional && <PrintSessionIndicator />}
                 {!mustChangePassword && (
                   <CockpitHelpButton isAdminOrSuperAdmin={isAdminOrSuperAdmin} />
                 )}

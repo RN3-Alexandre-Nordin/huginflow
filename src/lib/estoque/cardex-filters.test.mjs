@@ -7,7 +7,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  cardexCamposPendentes,
+  cardexDateBounds,
+  cardexLocalFiltroOr,
+  cardexKeysetOr,
   isUnsafeCardexOrPlan,
+  planCardexConsulta,
   planCardexTextSearch,
   postgrestIlikePattern,
 } from './cardex-filters.mjs'
@@ -98,5 +103,102 @@ describe('isUnsafeCardexOrPlan (regressão timeout)', () => {
 
   it('plano só ilike documento é aceitável (sem misturar ids)', () => {
     assert.equal(isUnsafeCardexOrPlan(['documento.ilike."%x%"', 'motivo.ilike."%x%"']), false)
+  })
+})
+
+describe('planCardexConsulta', () => {
+  it('abertura sem critério não consulta', () => {
+    assert.equal(planCardexConsulta({}).run, false)
+  })
+
+  it('período exige as duas datas e não aceita data invertida', () => {
+    assert.equal(planCardexConsulta({ modo: 'periodo', de: '2026-01-01' }).run, false)
+    assert.equal(
+      planCardexConsulta({ modo: 'periodo', de: '2026-02-01', ate: '2026-01-01' }).run,
+      false,
+    )
+    assert.equal(
+      planCardexConsulta({ modo: 'periodo', de: '2026-01-01', ate: '2026-01-31' }).run,
+      true,
+    )
+  })
+
+  it('pedido e caixa consultam sem datas e recusam identificação vazia', () => {
+    assert.equal(planCardexConsulta({ modo: 'pedido', pedido: 'PC-1' }).run, true)
+    assert.equal(planCardexConsulta({ modo: 'caixa', caixa: 'CX-1' }).run, true)
+    assert.equal(planCardexConsulta({ modo: 'pedido' }).run, false)
+    assert.equal(planCardexConsulta({ modo: 'caixa' }).run, false)
+    assert.equal(
+      planCardexConsulta({ modo: 'pedido', pedido: 'PC-1', de: '2026-01-01' }).run,
+      false,
+    )
+    assert.equal(cardexCamposPendentes({ modo: 'pedido' }).pedido, 'Informe o número do pedido.')
+    assert.equal(cardexCamposPendentes({ modo: 'periodo', de: '2026-01-01' }).ate, 'Informe a data final.')
+    assert.equal(
+      cardexCamposPendentes({ modo: 'produto', de: '2026-01-01', ate: '2026-01-02' }).sku,
+      'Informe o produto e o período da consulta.',
+    )
+    assert.equal(
+      cardexCamposPendentes({
+        modo: 'produto',
+        de: '2026-01-01',
+        ate: '2026-01-02',
+        skuTexto: '8102',
+      }).sku,
+      'Selecione um produto válido na lista de resultados.',
+    )
+    assert.equal(
+      cardexLocalFiltroOr('8c0cdf8b-a378-42fa-8614-13f6266ad759'),
+      'local_id.eq.8c0cdf8b-a378-42fa-8614-13f6266ad759,local_destino_id.eq.8c0cdf8b-a378-42fa-8614-13f6266ad759',
+    )
+    assert.equal(cardexLocalFiltroOr(''), null)
+  })
+
+  it('produto, pedido e caixa exigem identificação além das datas', () => {
+    assert.equal(
+      planCardexConsulta({ modo: 'produto', de: '2026-01-01', ate: '2026-01-02' }).run,
+      false,
+    )
+    assert.equal(
+      planCardexConsulta({
+        modo: 'produto',
+        de: '2026-01-01',
+        ate: '2026-01-02',
+        skuId: '8c0cdf8b-a378-42fa-8614-13f6266ad759',
+      }).run,
+      true,
+    )
+    assert.equal(
+      planCardexConsulta({ modo: 'pedido', de: '2026-01-01', ate: '2026-01-02', pedido: 'PC-1' }).run,
+      true,
+    )
+    assert.equal(
+      planCardexConsulta({ modo: 'caixa', de: '2026-01-01', ate: '2026-01-02' }).run,
+      false,
+    )
+  })
+
+  it('atalho por movimento não varre o histórico', () => {
+    const plan = planCardexConsulta({ movimentoId: '8c0cdf8b-a378-42fa-8614-13f6266ad759' })
+    assert.equal(plan.run, true)
+    assert.equal(plan.reason, 'pinpoint')
+  })
+})
+
+describe('cardexDateBounds', () => {
+  it('fim exclusivo no dia seguinte em −03', () => {
+    assert.deepEqual(cardexDateBounds('2026-01-01', '2026-01-01'), {
+      start: '2026-01-01T00:00:00.000-03:00',
+      end: '2026-01-02T00:00:00.000-03:00',
+    })
+  })
+})
+
+describe('cardexKeysetOr', () => {
+  it('recusa cursor incompleto e monta tupla (movimento_em, id)', () => {
+    assert.equal(cardexKeysetOr('', '8c0cdf8b-a378-42fa-8614-13f6266ad759'), null)
+    const or = cardexKeysetOr('2026-01-02T03:00:00.000Z', '8c0cdf8b-a378-42fa-8614-13f6266ad759')
+    assert.match(or, /^movimento_em\.lt\./)
+    assert.match(or, /id\.lt\.8c0cdf8b-a378-42fa-8614-13f6266ad759/)
   })
 })

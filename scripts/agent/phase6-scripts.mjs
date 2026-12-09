@@ -7,7 +7,7 @@ import { config as loadDotenv } from 'dotenv'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
-import { assertDevTarget } from './test-env-guard.mjs'
+import { assertTestTarget } from './test-env-guard.mjs'
 import {
   isUnsafeCardexOrPlan,
   planCardexTextSearch,
@@ -166,7 +166,7 @@ function assertConfig() {
   if (!PASSWORD) missing.push('TEST_PASSWORD')
   if (!EXPECTED_TENANT) missing.push('TEST_TENANT_ID')
   if (missing.length) throw new Error(`Preflight Estoque: ausente ${missing.join(', ')}`)
-  assertDevTarget()
+  assertTestTarget()
 }
 
 function assertOk(error, context) {
