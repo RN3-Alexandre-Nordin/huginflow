@@ -8,9 +8,9 @@ import {
   abrirSessaoOperacional,
   encerrarSessaoOperacional,
 } from '@/app/(app)/cockpit/print-session-server'
+import { POLITICA_SESSAO_OPERACIONAL } from '@/app/(app)/cockpit/print-session-actions'
 
 const RENOVACAO_MS = 40_000
-const INATIVIDADE_MS = 15 * 60 * 1000
 
 type Estacao = { id: string; codigo: string; nome: string }
 type Impressora = {
@@ -54,6 +54,7 @@ type TrocaAdmin = {
   segundos_em_aberto: number
 }
 type Painel = {
+  politica?: { inatividadeMs: number }
   permissoes: { create: boolean; edit: boolean; delete: boolean; admin?: boolean }
   sessao: Sessao | null
   ultimaSituacao: string | null
@@ -65,21 +66,41 @@ type Painel = {
   trocasAbertas: TrocaAdmin[]
 }
 
-type Fase = 'sem_sessao' | 'aberta' | 'expirada' | 'indisponivel'
+type Fase = 'sem_sessao' | 'aberta' | 'expirada' | 'encerrada'
 
 const CLASSE: Record<string, string> = { portatil: 'Portátil', mesa: 'Mesa' }
+const ERROS_ABERTURA: Record<string, string> = {
+  sem_permissao: 'Sem permissão para abrir a sessão.',
+  credencial_inativa: 'A estação não tem credencial válida.',
+  estacao_nao_autorizada: 'A estação não está autorizada.',
+  impressora_nao_autorizada: 'A impressora não está autorizada para a estação.',
+  impressora_inativa: 'A impressora está inativa.',
+  impressora_bloqueada: 'A impressora está bloqueada.',
+  impressora_ocupada: 'A impressora já está reservada.',
+  sessao_operador_conflito: 'Já existe outra sessão aberta para este operador.',
+  sessao_estacao_conflito: 'Já existe outra sessão aberta nesta estação.',
+  troca_aberta: 'Há uma troca pendente. Encerre ou conclua a troca antes de abrir outra sessão.',
+  falha: 'Não foi possível abrir a sessão.',
+}
 
-function faseDe(painel: Painel | null, comunicacao: boolean): Fase {
-  if (!comunicacao) return 'indisponivel'
+function faseDe(painel: Painel | null): Fase {
   if (painel?.sessao?.status === 'ativa') return 'aberta'
   if (painel?.ultimaSituacao === 'expirada') return 'expirada'
+  if (painel?.ultimaSituacao === 'encerrada' || painel?.ultimaSituacao === 'revogada') return 'encerrada'
   return 'sem_sessao'
+}
+
+function conexaoFisica(painel: Painel | null): 'desconectada' | 'conectando' | 'identidade_validada' {
+  if (painel?.sessao?.identidade_fisica_ok) return 'identidade_validada'
+  if (painel?.trocaAberta?.estado === 'em_conexao' || painel?.trocaAberta?.estado === 'solicitada') return 'conectando'
+  return 'desconectada'
 }
 
 export default function PrintSessionIndicator() {
   const [aberto, setAberto] = useState(false)
   const [painel, setPainel] = useState<Painel | null>(null)
   const [comunicacao, setComunicacao] = useState(true)
+  const [motivoComunicacao, setMotivoComunicacao] = useState('')
   const [estacaoId, setEstacaoId] = useState('')
   const [impressoraId, setImpressoraId] = useState('')
   const [mensagem, setMensagem] = useState('')
@@ -87,18 +108,22 @@ export default function PrintSessionIndicator() {
   const atividade = useRef(Date.now())
   const emVoo = useRef(false)
   const painelRef = useRef<Painel | null>(null)
+  const raizRef = useRef<HTMLDivElement>(null)
   painelRef.current = painel
 
   const consultar = useCallback(async () => {
     const resposta = await fetch('/api/print-agent/session', { cache: 'no-store' })
     if (!resposta.ok) {
-      setComunicacao(resposta.status !== 401 && resposta.status !== 403 ? false : true)
-      if (resposta.status === 503 || resposta.status >= 500) setComunicacao(false)
+      const corpo = (await resposta.json().catch(() => ({}))) as { erro?: string; detalhe?: string }
+      const detalhe = [corpo.erro, corpo.detalhe].filter(Boolean).join(': ')
+      setMotivoComunicacao(detalhe || `HTTP ${resposta.status}`)
+      setComunicacao(resposta.status === 401 || resposta.status === 403)
       return null
     }
-    const dados = (await resposta.json()) as Painel
+    const dados = (await resposta.json()) as Painel & { erroSessao?: string | null }
     setPainel(dados)
     setComunicacao(true)
+    setMotivoComunicacao(dados.erroSessao ?? '')
     if (dados.sessao) {
       setEstacaoId(dados.sessao.estacao_id)
       setImpressoraId(dados.sessao.impressora_id)
@@ -123,7 +148,8 @@ export default function PrintSessionIndicator() {
     if (document.visibilityState !== 'visible') return
     const atual = painelRef.current
     if (!atual?.permissoes.edit || !atual.sessao) return
-    if (Date.now() - atividade.current > INATIVIDADE_MS) return
+    const limite = painelRef.current?.politica?.inatividadeMs ?? POLITICA_SESSAO_OPERACIONAL.inatividadeMs
+    if (Date.now() - atividade.current >= limite) return
     if (emVoo.current) return
     emVoo.current = true
     try {
@@ -134,16 +160,21 @@ export default function PrintSessionIndicator() {
         if (resposta.status === 409) {
           setPainel((prev) => (prev ? { ...prev, sessao: null, ultimaSituacao: 'expirada' } : prev))
           setComunicacao(true)
+          setMotivoComunicacao('')
         } else {
+          const corpo = (await resposta.json().catch(() => ({}))) as { erro?: string }
           setComunicacao(false)
+          setMotivoComunicacao(corpo.erro || 'A renovação não foi confirmada.')
         }
         return
       }
       const dados = (await resposta.json()) as { sessao: Sessao }
       setPainel((prev) => (prev ? { ...prev, sessao: dados.sessao, ultimaSituacao: 'ativa' } : prev))
       setComunicacao(true)
+      setMotivoComunicacao('')
     } catch {
       setComunicacao(false)
+      setMotivoComunicacao('A renovação não foi confirmada.')
     } finally {
       emVoo.current = false
     }
@@ -152,11 +183,44 @@ export default function PrintSessionIndicator() {
   useVisibleInterval(renovar, RENOVACAO_MS, Boolean(painel?.sessao && painel.permissoes.edit))
   useVisibleInterval(() => {
     void consultar().catch(() => setComunicacao(false))
-  }, 5000, Boolean(aberto && painel?.trocaAberta))
+  }, 5000, Boolean(painel?.trocaAberta))
 
-  const fase = faseDe(painel, comunicacao)
+  const recolher = useCallback(() => {
+    setAberto(false)
+  }, [])
+
+  useEffect(() => {
+    if (!aberto) return
+    const aoTecla = (evento: KeyboardEvent) => {
+      if (evento.key === 'Escape') recolher()
+    }
+    const aoFora = (evento: PointerEvent) => {
+      const alvo = evento.target
+      if (alvo instanceof Node && raizRef.current?.contains(alvo)) return
+      // A lista do SearchableSelect é portal em document.body, fora da raiz do painel.
+      if (alvo instanceof Element && alvo.closest('[data-searchable-select-list]')) return
+      recolher()
+    }
+    document.addEventListener('keydown', aoTecla)
+    document.addEventListener('pointerdown', aoFora)
+    return () => {
+      document.removeEventListener('keydown', aoTecla)
+      document.removeEventListener('pointerdown', aoFora)
+    }
+  }, [aberto, recolher])
+
+  const fase = faseDe(painel)
   const rotulo =
-    fase === 'aberta' ? 'Sessão de impressão' : fase === 'expirada' ? 'Sessão expirada' : fase === 'indisponivel' ? 'Impressão sem comunicação' : 'Sem sessão de impressão'
+    !comunicacao && !painel
+      ? 'Impressão sem comunicação'
+      : fase === 'aberta'
+        ? 'Sessão de impressão'
+        : fase === 'expirada'
+          ? 'Sessão expirada'
+          : fase === 'encerrada'
+            ? 'Sessão encerrada'
+            : 'Sem sessão de impressão'
+  const fisica = conexaoFisica(painel)
   const estacao = painel?.estacoes.find((item) => item.id === painel.sessao?.estacao_id)
   const impressora = painel?.impressoras.find((item) => item.id === painel.sessao?.impressora_id)
   const estacaoTravada = painel?.sessao?.estacao_id ?? ''
@@ -181,7 +245,7 @@ export default function PrintSessionIndicator() {
       const resultado = await abrirSessaoOperacional(estacaoId, impressoraId)
       setEnviando(false)
       if (!resultado.ok) {
-        setMensagem('Não foi possível abrir a sessão.')
+        setMensagem(ERROS_ABERTURA[resultado.erro] ?? `Não foi possível abrir a sessão (${resultado.erro}).`)
         await consultar()
         return
       }
@@ -231,17 +295,15 @@ export default function PrintSessionIndicator() {
   }
 
   return (
-    <div className="relative">
+    <div ref={raizRef} className="relative">
       <button
         type="button"
         onClick={() => setAberto((valor) => !valor)}
         className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-semibold ${
           fase === 'aberta'
             ? 'border-[#2BAADF]/30 bg-[#2BAADF]/10 text-[#2BAADF]'
-            : fase === 'expirada'
+              : fase === 'expirada' || !comunicacao
               ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
-              : fase === 'indisponivel'
-                ? 'border-red-400/30 bg-red-400/10 text-red-300'
                 : 'border-[#ffffff10] bg-[#ffffff05] text-gray-400'
         }`}
         aria-haspopup="dialog"
@@ -256,10 +318,23 @@ export default function PrintSessionIndicator() {
         <div
           role="dialog"
           aria-label="Sessão operacional de impressão"
-          className="absolute right-0 z-40 mt-2 w-[22rem] rounded-2xl border border-[#ffffff10] bg-[#111111] p-4 shadow-2xl"
+          className="absolute right-0 z-40 mt-2 max-h-[min(70vh,26rem)] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-[#ffffff10] bg-[#111111] p-3 shadow-2xl sm:p-4"
         >
-          <p className="text-[10px] font-black uppercase tracking-widest text-gray-600">Impressão</p>
-          <p className="mt-1 text-sm text-gray-300">{rotulo}</p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-gray-600">Impressão</p>
+              <p className="mt-1 text-sm text-gray-300">{rotulo}</p>
+            </div>
+            <button
+              type="button"
+              onClick={recolher}
+              className="rounded-lg border border-[#ffffff14] px-2 py-1 text-[11px] text-gray-400 hover:text-white"
+              aria-label="Recolher painel"
+              data-testid="print-session-recolher"
+            >
+              Recolher
+            </button>
+          </div>
           {fase === 'aberta' && painel?.sessao && (
             <dl className="mt-3 space-y-1 text-xs text-gray-400">
               <div>Estação: {estacao ? `${estacao.nome} · ${estacao.codigo}` : painel.sessao.estacao_id}</div>
@@ -269,8 +344,17 @@ export default function PrintSessionIndicator() {
               <div>Modelo: {impressora?.modelo || 'Não informado'}</div>
               <div>Classe: {CLASSE[painel.sessao.impressora_classe] ?? painel.sessao.impressora_classe}</div>
               <div>Situação da sessão: aberta</div>
-              <div>Identidade física ainda não verificada.</div>
-              <div>Impressão ainda indisponível.</div>
+              <div>
+                {painel.sessao.identidade_fisica_ok
+                  ? 'Identidade física validada. A impressão continua condicionada às regras operacionais.'
+                  : 'Identidade física ainda não verificada.'}
+              </div>
+              <div>Estado da comunicação: {comunicacao ? 'online' : 'indisponível'}</div>
+              <div>Estado da impressão: Impressão ainda indisponível.</div>
+              <div>
+                Conexão física:{' '}
+                {fisica === 'identidade_validada' ? 'identidade validada' : fisica === 'conectando' ? 'conectando' : 'desconectada'}
+              </div>
               <div className="text-gray-500">A estação permanece a mesma. A troca não pede novo código de ativação.</div>
               {painel.trabalhosBloqueados && <div>Novos trabalhos estão bloqueados enquanto a troca estiver aberta.</div>}
             </dl>
@@ -303,8 +387,13 @@ export default function PrintSessionIndicator() {
           {fase === 'expirada' && (
             <p className="mt-3 text-xs text-amber-200/90">A sessão expirou. Abra outra quando for operar. Nada foi reaberto automaticamente.</p>
           )}
-          {fase === 'indisponivel' && (
-            <p className="mt-3 text-xs text-red-300">Sem comunicação com o servidor. A renovação não foi confirmada.</p>
+          {!comunicacao && (
+            <p className="mt-3 text-xs text-red-300">
+              Sem comunicação com o servidor.{motivoComunicacao ? ` ${motivoComunicacao}` : ' A renovação não foi confirmada.'} As estações e impressoras já carregadas continuam disponíveis para abrir a sessão lógica.
+            </p>
+          )}
+          {fase === 'encerrada' && (
+            <p className="mt-3 text-xs text-gray-400">A sessão anterior foi encerrada. Abra outra para operar.</p>
           )}
           <div className="mt-4 space-y-3">
             {painel?.sessao ? (
@@ -319,7 +408,13 @@ export default function PrintSessionIndicator() {
                 searchText: `${item.nome} ${item.codigo}`,
               }))}
               placeholder="Estação com credencial ativa"
+              emptyLabel="Nenhuma estação ativa com credencial válida"
             />
+            )}
+            {!painel?.sessao && (painel?.estacoes.length ?? 0) === 0 && (
+              <p className="text-[11px] text-gray-500">
+                {painel ? 'Nenhuma estação ativa com credencial válida nesta empresa.' : motivoComunicacao || 'As estações ainda não foram carregadas.'}
+              </p>
             )}
             <SearchableSelect
               value={impressoraId}
@@ -330,7 +425,11 @@ export default function PrintSessionIndicator() {
                 searchText: `${item.nome} ${item.codigo} ${item.modelo ?? ''} ${item.classe}`,
               }))}
               placeholder="Impressora da empresa"
+              emptyLabel="Nenhuma impressora autorizada para a estação"
             />
+            {Boolean(estacaoTravada || estacaoId) && impressorasSelecionaveis.length === 0 && (
+              <p className="text-[11px] text-gray-500">Nenhuma impressora ativa e autorizada para a estação selecionada.</p>
+            )}
             {indisponiveis.length > 0 && (
               <ul className="space-y-1 text-[11px] text-gray-500">
                 {indisponiveis.map((item) => (

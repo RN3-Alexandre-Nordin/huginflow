@@ -65,3 +65,23 @@ export async function authenticatePrintAgent(request: Request): Promise<AgentAut
     credencialId: data.id as string,
   }
 }
+
+/** Distingue credencial revogada de segredo inválido. Não altera o fluxo do heartbeat. */
+export async function presentedCredentialRevoked(request: Request): Promise<boolean> {
+  const parsed = parseBearer(request.headers.get('authorization'))
+  if (!parsed || request.headers.get('x-agent-protocol') !== 'v1') return false
+  let presented: string
+  try {
+    presented = hashCredentialSecret(parsed.secret)
+  } catch {
+    return false
+  }
+  const admin = createAdminClient()
+  const { data, error } = await admin
+    .from('zpa_credenciais')
+    .select('secret_hash, ativa')
+    .eq('id', parsed.keyId)
+    .maybeSingle()
+  if (error || !data) return false
+  return equalHex(presented, data.secret_hash as string) && data.ativa !== true
+}

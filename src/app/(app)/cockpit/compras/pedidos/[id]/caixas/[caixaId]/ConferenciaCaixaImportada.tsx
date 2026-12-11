@@ -29,7 +29,7 @@ import {
   saldoPendenteCaixa,
   sugerirQuantidadeLeitura,
 } from '@/lib/compras/conferencia-caixa-importada.mjs'
-import { confirmarLeituraCaixa, identificarFotoCaixa, identificarItemCaixa, pesquisarSkuAtivoCaixa, registrarProdutoForaCaixa, retirarProdutoForaCaixa, selecionarItemCaixa } from './conferencia-caixa-actions'
+import { confirmarLeituraCaixa, criarTrabalhoImpressaoLeitura, identificarFotoCaixa, identificarItemCaixa, pesquisarSkuAtivoCaixa, prosseguirSemImprimirEtiqueta, registrarProdutoForaCaixa, reimprimirEtiquetaLeitura, retirarProdutoForaCaixa, selecionarItemCaixa } from './conferencia-caixa-actions'
 import FechamentoCaixaPainel from './FechamentoCaixaPainel'
 import type { FechamentoCaixa } from './fechamento-caixa-actions'
 
@@ -137,6 +137,8 @@ type Etiqueta = {
   quantidade: number
   local: string
   createdAt: string
+  trabalhoId: string | null
+  impressao: 'imprimindo' | 'falha' | 'indeterminado' | 'confirmar'
 }
 
 export default function ConferenciaCaixaImportada({
@@ -311,6 +313,7 @@ export default function ConferenciaCaixaImportada({
       if (!eventoFechaEtiqueta(event, abertoEm)) return
       event.preventDefault()
       event.stopPropagation()
+      if (etiqueta?.impressao === 'imprimindo' || etiqueta?.impressao === 'falha' || etiqueta?.impressao === 'indeterminado' || etiqueta?.impressao === 'confirmar') return
       if (etiqueta) fecharEtiqueta('tecla')
       else fecharIntegral()
     }
@@ -699,12 +702,15 @@ export default function ConferenciaCaixaImportada({
       itensConferidos: res.itensConferidos,
       unidadesConferidas: res.unidadesConferidas,
     })
+    const impressao = await criarTrabalhoImpressaoLeitura(res.leituraId)
     setEtiqueta({
       codigoSku: res.codigoSku,
       descricao: res.descricao || identificado.descricaoOficial,
       quantidade: res.quantidade,
       local: identificado.localPadrao || 'BRANCO',
       createdAt: res.createdAt,
+      trabalhoId: impressao.ok ? impressao.trabalhoId : null,
+      impressao: impressao.ok && impressao.status === 'disponivel' ? 'imprimindo' : impressao.ok && impressao.status === 'enviado' ? 'imprimindo' : 'falha',
     })
   }
 
@@ -760,6 +766,73 @@ export default function ConferenciaCaixaImportada({
     }
     setIdentificado(item)
     setDivergencia(descricoesDivergentes(item.descricaoOficial, item.descricaoFornecedor))
+  }
+
+  useEffect(() => {
+    if (!etiqueta?.trabalhoId || etiqueta.impressao !== 'imprimindo') return
+    const trabalhoId = etiqueta.trabalhoId
+    const controle = new AbortController()
+    const inicio = Date.now()
+    let timer = 0
+    const consultar = async () => {
+      if (controle.signal.aborted) return
+      try {
+        const resposta = await fetch(`/api/compras/conferencia-caixa/impressao/${trabalhoId}`, { signal: controle.signal })
+        if (resposta.ok) {
+          const corpo = await resposta.json() as { status?: string }
+          if (corpo.status === 'enviado') {
+            fecharEtiqueta('botao')
+            return
+          }
+          if (corpo.status === 'falha_segura') {
+            setEtiqueta((atual) => atual ? { ...atual, impressao: 'falha' } : atual)
+            return
+          }
+          if (corpo.status === 'indeterminado') {
+            setEtiqueta((atual) => atual ? { ...atual, impressao: 'indeterminado' } : atual)
+            return
+          }
+        }
+      } catch {
+        if (controle.signal.aborted) return
+      }
+      if (Date.now() - inicio > 12000) {
+        setEtiqueta((atual) => atual && atual.impressao === 'imprimindo' ? { ...atual, impressao: 'falha' } : atual)
+        return
+      }
+      timer = window.setTimeout(() => void consultar(), 1000)
+    }
+    void consultar()
+    return () => {
+      controle.abort()
+      window.clearTimeout(timer)
+    }
+  }, [etiqueta?.trabalhoId, etiqueta?.impressao])
+
+  async function reimprimir() {
+    if (!etiqueta?.trabalhoId || ocupado.current) return
+    if (etiqueta.impressao !== 'confirmar') {
+      setEtiqueta({ ...etiqueta, impressao: 'confirmar' })
+      return
+    }
+    ocupado.current = true
+    const res = await reimprimirEtiquetaLeitura(etiqueta.trabalhoId)
+    ocupado.current = false
+    if (!res.ok) {
+      setEtiqueta({ ...etiqueta, impressao: 'falha' })
+      return
+    }
+    setEtiqueta({ ...etiqueta, impressao: 'imprimindo' })
+  }
+
+  async function prosseguirSemImprimir() {
+    if (!etiqueta || ocupado.current) return
+    if (etiqueta.trabalhoId) {
+      ocupado.current = true
+      await prosseguirSemImprimirEtiqueta(etiqueta.trabalhoId)
+      ocupado.current = false
+    }
+    fecharEtiqueta('botao')
   }
 
   function fecharEtiqueta(origem?: 'tecla' | 'botao') {
@@ -1269,8 +1342,22 @@ export default function ConferenciaCaixaImportada({
             <p className="text-sm">Quantidade: {etiqueta.quantidade}</p>
             <p className="text-sm">Número de série: 1</p>
             <p className="text-sm">Data: {new Date(etiqueta.createdAt).toLocaleString('pt-BR')}</p>
-            <div className="mt-5 flex justify-end">
-              <button type="button" onClick={() => fecharEtiqueta('botao')} className="rounded-xl bg-black px-4 py-2 text-sm font-semibold text-[#F5E642]">Fechar</button>
+            <p className="mt-4 text-sm font-semibold">
+              {etiqueta.impressao === 'imprimindo' ? 'Imprimindo etiqueta…' : null}
+              {etiqueta.impressao === 'falha' || etiqueta.impressao === 'confirmar' ? 'Não foi possível imprimir a etiqueta desta caixa.' : null}
+              {etiqueta.impressao === 'indeterminado' ? 'A etiqueta pode ter sido impressa, mas não foi possível confirmar.' : null}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              {etiqueta.impressao === 'falha' || etiqueta.impressao === 'confirmar' ? (
+                <button type="button" onClick={() => void reimprimir()} className="rounded-xl bg-black px-4 py-2 text-sm font-semibold text-[#F5E642]">
+                  {etiqueta.impressao === 'confirmar' ? 'Confirmar reimpressão' : 'Reimprimir etiqueta'}
+                </button>
+              ) : null}
+              {etiqueta.impressao !== 'imprimindo' ? (
+                <button type="button" onClick={() => void prosseguirSemImprimir()} className="rounded-xl border border-black px-4 py-2 text-sm font-semibold">
+                  Prosseguir sem imprimir
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { after, describe, it } from 'node:test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { abrirSessao, codigoErroSessao, encerrarSessao, renovarSessao, sessaoAtual } from '../../src/lib/print-agent/sessions.ts'
+import { abrirSessao, codigoErroSessao, encerrarSessao, renovarSessao, sessaoAtual, sessaoDe } from '../../src/lib/print-agent/sessions.ts'
 import {
   POLITICA_SESSAO_OPERACIONAL,
   decidirRenovacao,
+  minutosInatividadeOperador,
+  politicaSessaoEmpresa,
   impressoraOperacional,
   podeOperarImpressao,
   podeTrocarSessao,
@@ -50,9 +52,21 @@ describe('interface operacional — unitário', () => {
   it('centraliza renovação e não renova aba oculta, inatividade ou sessão expirada', () => {
     assert.equal(POLITICA_SESSAO_OPERACIONAL.validadeSegundos, 120)
     assert.equal(POLITICA_SESSAO_OPERACIONAL.renovacaoMs, 40_000)
-    assert.equal(POLITICA_SESSAO_OPERACIONAL.inatividadeMs, 15 * 60 * 1000)
+    assert.equal(POLITICA_SESSAO_OPERACIONAL.inatividadeMs, 120 * 60 * 1000)
+    assert.equal(minutosInatividadeOperador(null), 120)
+    assert.equal(minutosInatividadeOperador(undefined), 120)
+    assert.equal(minutosInatividadeOperador(14), 120)
+    assert.equal(minutosInatividadeOperador(481), 120)
+    assert.equal(minutosInatividadeOperador(15), 15)
+    assert.equal(minutosInatividadeOperador(60), 60)
+    assert.equal(minutosInatividadeOperador(120), 120)
+    assert.equal(minutosInatividadeOperador(480), 480)
+    assert.equal(politicaSessaoEmpresa(15).inatividadeMs, 15 * 60 * 1000)
+    assert.equal(politicaSessaoEmpresa(15).validadeSegundos, 120)
+    assert.equal(politicaSessaoEmpresa(15).renovacaoMs, 40_000)
     const base = { autenticado: true, podeRenovar: true, sessaoAtiva: true, inatividadeMs: 15 * 60 * 1000, agora: 100_000, ultimaAtividade: 90_000 }
     assert.equal(decidirRenovacao({ ...base, abaVisivel: false }), 'aba_oculta')
+    assert.equal(decidirRenovacao({ ...base, abaVisivel: true, ultimaAtividade: base.agora - base.inatividadeMs }), 'inativa')
     assert.equal(decidirRenovacao({ ...base, abaVisivel: true, ultimaAtividade: base.agora - base.inatividadeMs - 1 }), 'inativa')
     assert.equal(decidirRenovacao({ ...base, abaVisivel: true }), 'renovar')
     assert.equal(renovarAposConsulta('expirada'), false)
@@ -66,6 +80,30 @@ describe('interface operacional — unitário', () => {
     }
   })
 
+  it('lê sessão com identidade física já validada e não a marca apta para impressão', () => {
+    const validada = sessaoDe({
+      id: 's',
+      empresa_id: 'emp',
+      estacao_id: 'e',
+      impressora_id: 'i',
+      impressora_classe: 'portatil',
+      operador_usuario_id: 'op',
+      status: 'ativa',
+      reserva_ate: '',
+      iniciada_em: '',
+      renovada_em: '',
+      encerrada_em: null,
+      encerrada_motivo: null,
+      identidade_fisica_ok: true,
+      apta_impressao_fisica: true,
+    })
+    assert.equal(validada.identidade_fisica_ok, true)
+    assert.equal(validada.apta_impressao_fisica, false)
+    const pendente = sessaoDe({ ...validada, identidade_fisica_ok: false })
+    assert.equal(pendente.identidade_fisica_ok, false)
+    assert.equal(pendente.apta_impressao_fisica, false)
+  })
+
   it('não oferece portátil reservada nem impressora bloqueada e não marca impressão disponível no cabeçalho', () => {
     assert.equal(impressoraOperacional({ ativo: true, bloqueada: false, classe: 'portatil', reservadaPorOutro: true }), false)
     assert.equal(impressoraOperacional({ ativo: true, bloqueada: true, classe: 'mesa', reservadaPorOutro: false }), false)
@@ -76,8 +114,30 @@ describe('interface operacional — unitário', () => {
     assert.ok(indicador > 0 && ajuda > indicador)
     assert.match(shell, /Encerrar Sessão/)
     const ui = readFileSync('src/components/print-agent/PrintSessionIndicator.tsx', 'utf8')
+    assert.match(ui, /politica\?\.inatividadeMs/)
+    assert.doesNotMatch(ui, /15 \* 60 \* 1000/)
+    const form = readFileSync('src/app/(app)/cockpit/compras/configuracao/ComprasConfigForm.tsx', 'utf8')
+    assert.match(form, /Tempo máximo de inatividade do operador/)
+    assert.match(form, /somenteLeitura/)
+    const acoes = readFileSync('src/app/(app)/cockpit/compras/actions.ts', 'utf8')
+    assert.match(acoes, /compras_config', 'edit'/)
+    assert.match(acoes, /15 a 480 minutos/)
     assert.match(ui, /Impressão ainda indisponível/)
     assert.match(ui, /Identidade física ainda não verificada/)
+    assert.match(ui, /Estado da comunicação/)
+    assert.match(ui, /Nenhuma estação ativa com credencial válida/)
+    assert.match(ui, /Nenhuma impressora ativa e autorizada/)
+    assert.doesNotMatch(ui, /if \(!comunicacao\) return 'indisponivel'/)
+    assert.match(ui, /Estado da impressão/)
+    assert.match(ui, /aria-label="Recolher painel"/)
+    assert.match(ui, /evento\.key === 'Escape'\) recolher\(\)/)
+    assert.match(ui, /raizRef\.current\?\.contains\(alvo\)/)
+    assert.match(ui, /data-searchable-select-list/)
+    const seletor = readFileSync('src/components/SearchableSelect.tsx', 'utf8')
+    assert.match(seletor, /data-searchable-select-list/)
+    assert.match(ui, /const recolher = useCallback\(\(\) => \{\s*setAberto\(false\)/)
+    assert.doesNotMatch(ui, /Boolean\(aberto && painel\?\.trocaAberta\)/)
+    assert.match(ui, /Boolean\(painel\?\.trocaAberta\)/)
     assert.doesNotMatch(ui, /impressora conectada|impressão disponível/i)
   })
 })
@@ -101,6 +161,7 @@ describe('interface operacional — RPC no DEV', () => {
       await db.from('zpa_credenciais').delete().in('empresa_id', empresas)
       await db.from('zpa_estacoes').delete().in('empresa_id', empresas)
       await db.from('zpa_impressoras').delete().in('empresa_id', empresas)
+      await db.from('com_config').delete().in('empresa_id', empresas)
       await db.from('usuarios').delete().in('empresa_id', empresas)
       await db.from('empresas').delete().in('id', empresas)
     }
@@ -196,6 +257,18 @@ describe('interface operacional — RPC no DEV', () => {
       () => abrirSessao(db, op, est, imp),
       (erro: unknown) => codigoErroSessao(erro as { message?: string }) === 'sessao_operador_conflito',
     )
+    const antes = await db.from('zpa_sessoes').select('ultima_atividade_operador_em').eq('id', aberta.id).single()
+    await db.from('zpa_sessoes').update({
+      ultima_atividade_operador_em: new Date(Date.now() - 121 * 60 * 1000).toISOString(),
+    }).eq('id', aberta.id)
+    await assert.rejects(
+      () => renovarSessao(db, op, aberta.id),
+      (erro: unknown) => codigoErroSessao(erro as { message?: string }) === 'operador_inativo',
+    )
+    const parada = await db.from('zpa_sessoes').select('status, ultima_atividade_operador_em').eq('id', aberta.id).single()
+    assert.equal(parada.data?.status, 'ativa')
+    assert.notEqual(parada.data?.ultima_atividade_operador_em, antes.data?.ultima_atividade_operador_em)
+    await db.from('zpa_sessoes').update({ ultima_atividade_operador_em: new Date().toISOString() }).eq('id', aberta.id)
     const encerrada = await encerrarSessao(db, op, aberta.id, 'operador')
     assert.equal(encerrada.status, 'encerrada')
     assert.equal(await sessaoAtual(db, op), null)

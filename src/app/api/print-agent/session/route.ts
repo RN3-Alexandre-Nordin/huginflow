@@ -4,8 +4,8 @@ import { codigoErroSessao, renovarSessao, sessaoAtual, type PerfilSessao } from 
 import { ESTADOS_TROCA_ABERTA, trocaAberta } from '@/lib/print-agent/swaps'
 import { createAdminClient } from '@/utils/supabase/admin'
 import {
-  POLITICA_SESSAO_OPERACIONAL,
   impressoraOperacional,
+  politicaSessaoEmpresa,
   podeOperarImpressao,
   type PerfilImpressao,
 } from '@/app/(app)/cockpit/print-session-actions'
@@ -31,10 +31,16 @@ export async function GET() {
 
   const db = createAdminClient()
   try {
-    const sessao = await sessaoAtual(db, perfil as PerfilSessao)
+    let sessao = null
+    let erroSessao: string | null = null
+    try {
+      sessao = await sessaoAtual(db, perfil as PerfilSessao)
+    } catch (error) {
+      erroSessao = codigoErroSessao(error as { message?: string }) ?? 'sessao_indisponivel'
+    }
     const empresaId = perfil.empresa_id as string
     const adminGrupo = grupoAdministrador(perfil)
-    const [estacoes, credenciais, impressoras, reservas, autorizacoes, trocasAbertasEmpresa, listaAdmin, ultimaTroca, ultima] = await Promise.all([
+    const [estacoes, credenciais, impressoras, reservas, autorizacoes, trocasAbertasEmpresa, listaAdmin, ultimaTroca, ultima, config] = await Promise.all([
       db
         .from('zpa_estacoes')
         .select('id, codigo, nome')
@@ -86,9 +92,15 @@ export async function GET() {
         .eq('operador_usuario_id', perfil.id)
         .order('iniciada_em', { ascending: false })
         .limit(1),
+      db
+        .from('com_config')
+        .select('inatividade_operador_minutos')
+        .eq('empresa_id', empresaId)
+        .maybeSingle(),
     ])
-    if (estacoes.error || credenciais.error || impressoras.error || reservas.error || autorizacoes.error || trocasAbertasEmpresa.error || listaAdmin.error || ultimaTroca.error || ultima.error) {
-      return json({ erro: 'indisponivel' }, 503)
+    const falhaCatalogo = [estacoes, credenciais, impressoras, reservas, autorizacoes, trocasAbertasEmpresa, listaAdmin, ultimaTroca, ultima, config].find((item) => item.error)
+    if (falhaCatalogo?.error) {
+      return json({ erro: 'catalogo_indisponivel', detalhe: falhaCatalogo.error.message }, 503)
     }
 
     const comCredencial = new Set((credenciais.data ?? []).map((row) => row.estacao_id as string))
@@ -109,7 +121,7 @@ export async function GET() {
     const ultimaTrocaLinha = ultimaTroca.data?.[0] ?? null
 
     return json({
-      politica: POLITICA_SESSAO_OPERACIONAL,
+      politica: politicaSessaoEmpresa(config.data?.inatividade_operador_minutos as number | null | undefined),
       permissoes: {
         view: true,
         create: podeOperarImpressao(perfil, 'create'),
@@ -118,6 +130,7 @@ export async function GET() {
         admin: adminGrupo,
       },
       sessao,
+      erroSessao,
       impressoraAtualId: sessao?.impressora_id ?? null,
       trocaAberta: trocaAbertaLinha,
       ultimaTroca: ultimaTrocaLinha
@@ -171,7 +184,7 @@ export async function POST() {
     return json({ sessao, identidadeFisicaVerificada: false, impressaoDisponivel: false })
   } catch (error) {
     const codigo = codigoErroSessao(error as { message?: string })
-    if (codigo === 'sessao_expirada' || codigo === 'sessao_nao_renovavel') {
+    if (codigo === 'sessao_expirada' || codigo === 'sessao_nao_renovavel' || codigo === 'operador_inativo') {
       return json({ erro: codigo, sessao: null }, 409)
     }
     return json({ erro: 'indisponivel' }, 503)

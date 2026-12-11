@@ -42,6 +42,7 @@ const ERROS = [
   'sessao_inexistente',
   'sessao_expirada',
   'sessao_nao_renovavel',
+  'operador_inativo',
   'sessao_nao_encerravel',
   'encerramento_nao_autorizado',
   'motivo_invalido',
@@ -67,12 +68,15 @@ export function vinculoDoPerfil(perfil: PerfilSessao | null | undefined): { empr
   return { empresaId: perfil.empresa_id, operadorId: perfil.id }
 }
 
-function sessaoDe(data: unknown): SessaoOperacional {
+/** A sessão lógica existe com ou sem identidade física. A aptidão de impressão permanece falsa até o fluxo de validação. */
+export function sessaoDe(data: unknown): SessaoOperacional {
   const row = data as SessaoOperacional
-  if (row.identidade_fisica_ok !== false || row.apta_impressao_fisica !== false) {
-    throw new Error('identidade_fisica_nao_verificada')
+  if (!row?.id) throw new Error('sessao_inexistente')
+  return {
+    ...row,
+    identidade_fisica_ok: row.identidade_fisica_ok === true,
+    apta_impressao_fisica: false,
   }
-  return row
 }
 
 export async function abrirSessao(

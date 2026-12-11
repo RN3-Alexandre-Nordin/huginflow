@@ -3,12 +3,31 @@ import { type PerfilSessao } from '../../../lib/print-agent/sessions.ts'
 
 export const RECURSO_IMPRESSAO_OPERACAO = 'impressao_operacao'
 
-/** Ajustes posteriores ficam neste objeto. A validade de 120 s continua no PostgreSQL. */
+/** Padrão quando a empresa não tem linha em com_config. O PostgreSQL é a autoridade. */
+export const INATIVIDADE_OPERADOR_PADRAO_MIN = 120
+export const INATIVIDADE_OPERADOR_MIN = 15
+export const INATIVIDADE_OPERADOR_MAX = 480
+
+export function minutosInatividadeOperador(valor: number | null | undefined): number {
+  if (valor == null || !Number.isInteger(valor)) return INATIVIDADE_OPERADOR_PADRAO_MIN
+  if (valor < INATIVIDADE_OPERADOR_MIN || valor > INATIVIDADE_OPERADOR_MAX) return INATIVIDADE_OPERADOR_PADRAO_MIN
+  return valor
+}
+
+/** Validade de 120 s e renovação de 40 s continuam no PostgreSQL. A inatividade vem da empresa. */
 export const POLITICA_SESSAO_OPERACIONAL = {
   validadeSegundos: 120,
   renovacaoMs: 40_000,
-  inatividadeMs: 15 * 60 * 1000,
+  inatividadeMs: INATIVIDADE_OPERADOR_PADRAO_MIN * 60 * 1000,
 } as const
+
+export function politicaSessaoEmpresa(minutos: number | null | undefined) {
+  return {
+    validadeSegundos: POLITICA_SESSAO_OPERACIONAL.validadeSegundos,
+    renovacaoMs: POLITICA_SESSAO_OPERACIONAL.renovacaoMs,
+    inatividadeMs: minutosInatividadeOperador(minutos) * 60 * 1000,
+  }
+}
 
 export type AcaoImpressao = 'view' | 'create' | 'edit' | 'delete'
 
@@ -85,7 +104,7 @@ export function decidirRenovacao(input: {
   if (!input.abaVisivel) return 'aba_oculta'
   if (!input.autenticado || !input.podeRenovar) return 'sem_permissao'
   if (!input.sessaoAtiva) return input.autenticado ? 'sem_sessao' : 'sem_permissao'
-  if (input.agora - input.ultimaAtividade > input.inatividadeMs) return 'inativa'
+  if (input.agora - input.ultimaAtividade >= input.inatividadeMs) return 'inativa'
   return 'renovar'
 }
 

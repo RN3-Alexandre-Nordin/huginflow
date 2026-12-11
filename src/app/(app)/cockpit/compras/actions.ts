@@ -1934,6 +1934,12 @@ export async function salvarConfigCompras(formData: FormData) {
     if (!forn) return { error: 'O fornecedor precisa estar cadastrado nesta empresa.' }
   }
 
+  const minutosTexto = String(formData.get('inatividade_operador_minutos') || '').trim()
+  const minutosInatividade = minutosTexto ? Number(minutosTexto) : 120
+  if (!Number.isInteger(minutosInatividade) || minutosInatividade < 15 || minutosInatividade > 480) {
+    return { error: 'O tempo de inatividade do operador vai de 15 a 480 minutos.' }
+  }
+
   const modeloPlanilha = String(formData.get('planilha_pedido_modelo') || PLANILHA_PEDIDO_MODELO_PADRAO)
   if (!isModeloPlanilhaPedido(modeloPlanilha)) {
     return { error: 'Escolha um modelo de planilha de pedidos.' }
@@ -1956,6 +1962,7 @@ export async function salvarConfigCompras(formData: FormData) {
     discrepancia_valor_pct: pctRaw,
     discrepancia_grupo_id: pctRaw == null ? null : grupoDiscrepancia,
     planilha_pedido_modelo: modeloPlanilha,
+    inatividade_operador_minutos: minutosInatividade,
     updated_at: new Date().toISOString(),
   }
   const { error: upErr } = await supabase.from('com_config').upsert(payload, { onConflict: 'empresa_id' })
