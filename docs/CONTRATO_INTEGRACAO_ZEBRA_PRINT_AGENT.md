@@ -3,9 +3,9 @@
 | Campo | Valor |
 |---|---|
 | Identificador | B02-C |
-| Versão | 0.2.6 |
-| Status | Aprovado para implementação (v0.2.1) |
-| Data | 2026-12-07 |
+| Versão | 0.2.8 |
+| Status | Aprovado para implementação (v0.2.1); baseline física ATC registrada em B05.7-R1 |
+| Data | 2026-12-13 |
 | Protocolo HTTP | `v1` |
 | Payload de etiqueta | `print-payload/1` |
 
@@ -931,13 +931,14 @@ Os testes automatizados cobrem contrato, concorrência e isolamento. A homologa�
 
 - QLn420 com os parâmetros da seção 8, sem reenvio de etiqueta incerta depois da recuperação.
 - Distinção de duas unidades do mesmo modelo, e o mapeamento MAC→COM, quando essa pendência for executada.
-- Etiqueta ATC de 100 × 40 mm depois da transcrição dos campos, comparada ao layout já homologado.
+- Etiqueta ATC de 100 × 40 mm: impressão física confirmada pelo operador em 13/12/2026, com o HuginFlow desta baseline e o Zebra Print Lab `hugin-print-lab-v0.1.1-homologated` (`b7cd715a3a051fc4213ece61786e920651fad2e1`). O contrato HTTP e o `print-payload/1` não mudaram nesse marco.
 - Instalador Windows único, sessão do usuário, bandeja, instância única e desinstalação, sem Node, banco ou serviço como pré-requisito.
 
 ## 15. Histórico
 
 | Versão | Data | Nota |
 |---|---|---|
+| 0.2.8 | 2026-12-13 | B05.7-R1: congelamento documental. Confirmação física da etiqueta ATC. Zebra Print Lab `hugin-print-lab-v0.1.1-homologated` (`b7cd715a3a051fc4213ece61786e920651fad2e1`). Sem mudança de rotas, estados ou payload. Nota em `docs/RELEASE-B05.7-R1-ZEBRA.md`. |
 | 0.2.7 | 2026-12-09 | B05.4-C: troca operacional em duas fases (`zpa_trocas`). A sessão anterior permanece até a confirmação física. Sem fila, sem transferência de trabalhos e sem alteração do agente Windows. |
 | 0.2.6 | 2026-12-08 | B05.2-B: `POST /heartbeat` grava presença em `zpa_estacoes` (horário do Postgres, intervalo mínimo de 5 s). A lista administrativa distingue Online, Offline e Sem comunicação. Sem fila, impressão, Bluetooth ou histórico de heartbeats. O agente Windows ainda precisa passar a chamar o endpoint a cada 30 s e honrar `Retry-After`. |
 | 0.2.5 | 2026-12-08 | B04.4-B.2: recurso `impressao_operacao`, indicador global, seleção manual provisória da estação, renovação a cada 40 s e inatividade de 15 min. Sem heartbeat, fila ou impressão física. |
