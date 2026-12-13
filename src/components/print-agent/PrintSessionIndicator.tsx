@@ -4,11 +4,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Printer } from 'lucide-react'
 import SearchableSelect from '@/components/SearchableSelect'
 import { useVisibleInterval } from '@/hooks/useVisibleInterval'
+import { logout } from '@/app/actions'
 import {
   abrirSessaoOperacional,
   encerrarSessaoOperacional,
 } from '@/app/(app)/cockpit/print-session-server'
-import { POLITICA_SESSAO_OPERACIONAL } from '@/app/(app)/cockpit/print-session-actions'
+import {
+  aplicarAtividade,
+  deveEncerrarPorInatividade,
+  POLITICA_SESSAO_OPERACIONAL,
+} from '@/app/(app)/cockpit/print-session-actions'
 
 const RENOVACAO_MS = 40_000
 
@@ -106,6 +111,7 @@ export default function PrintSessionIndicator() {
   const [mensagem, setMensagem] = useState('')
   const [enviando, setEnviando] = useState(false)
   const atividade = useRef(Date.now())
+  const logoffDisparado = useRef(false)
   const emVoo = useRef(false)
   const painelRef = useRef<Painel | null>(null)
   const raizRef = useRef<HTMLDivElement>(null)
@@ -131,25 +137,38 @@ export default function PrintSessionIndicator() {
     return dados
   }, [])
 
+  const dispararLogoffPorInatividade = useCallback(() => {
+    if (logoffDisparado.current) return
+    const limite = painelRef.current?.politica?.inatividadeMs ?? POLITICA_SESSAO_OPERACIONAL.inatividadeMs
+    if (!deveEncerrarPorInatividade({ agora: Date.now(), ultimaAtividade: atividade.current, inatividadeMs: limite })) return
+    logoffDisparado.current = true
+    void logout()
+  }, [])
+
   useEffect(() => {
     void consultar().catch(() => setComunicacao(false))
-    const marcar = () => {
-      atividade.current = Date.now()
+    const marcar = (evento: Event) => {
+      atividade.current = aplicarAtividade(atividade.current, evento.type, Date.now())
     }
     window.addEventListener('pointerdown', marcar)
     window.addEventListener('keydown', marcar)
+    const verificar = window.setInterval(dispararLogoffPorInatividade, 15_000)
     return () => {
       window.removeEventListener('pointerdown', marcar)
       window.removeEventListener('keydown', marcar)
+      window.clearInterval(verificar)
     }
-  }, [consultar])
+  }, [consultar, dispararLogoffPorInatividade])
 
   const renovar = useCallback(async () => {
     if (document.visibilityState !== 'visible') return
     const atual = painelRef.current
     if (!atual?.permissoes.edit || !atual.sessao) return
     const limite = painelRef.current?.politica?.inatividadeMs ?? POLITICA_SESSAO_OPERACIONAL.inatividadeMs
-    if (Date.now() - atividade.current >= limite) return
+    if (deveEncerrarPorInatividade({ agora: Date.now(), ultimaAtividade: atividade.current, inatividadeMs: limite })) {
+      dispararLogoffPorInatividade()
+      return
+    }
     if (emVoo.current) return
     emVoo.current = true
     try {
@@ -178,7 +197,7 @@ export default function PrintSessionIndicator() {
     } finally {
       emVoo.current = false
     }
-  }, [consultar])
+  }, [consultar, dispararLogoffPorInatividade])
 
   useVisibleInterval(renovar, RENOVACAO_MS, Boolean(painel?.sessao && painel.permissoes.edit))
   useVisibleInterval(() => {

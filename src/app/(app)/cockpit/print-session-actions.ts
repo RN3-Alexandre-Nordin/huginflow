@@ -90,6 +90,35 @@ export function impressoraOperacional(input: {
   return true
 }
 
+/** Só interação direta do operador. Heartbeat, polling e renovação de lease ficam de fora. */
+export function eventoReiniciaInatividade(tipo: string): boolean {
+  return tipo === 'pointerdown' || tipo === 'keydown'
+}
+
+export function aplicarAtividade(
+  ultimaAtividade: number,
+  evento: string,
+  agora: number,
+): number {
+  return eventoReiniciaInatividade(evento) ? agora : ultimaAtividade
+}
+
+/** Mesmo limiar da renovação. O relógio é injetado para o teste não esperar 120 minutos. */
+export function deveEncerrarPorInatividade(input: {
+  agora: number
+  ultimaAtividade: number
+  inatividadeMs: number
+}): boolean {
+  return input.agora - input.ultimaAtividade >= input.inatividadeMs
+}
+
+const ENCERRAMENTO_IDEMPOTENTE = ['sessao_inexistente', 'sessao_nao_encerravel', 'sessao_expirada'] as const
+
+/** Segunda chamada, sessão ausente ou já encerrada não é falha nova. */
+export function encerramentoOperacionalIdempotente(codigo: string | null): boolean {
+  return codigo != null && (ENCERRAMENTO_IDEMPOTENTE as readonly string[]).includes(codigo)
+}
+
 export type DecisaoRenovacao = 'renovar' | 'consultar_expirada' | 'aba_oculta' | 'inativa' | 'sem_permissao' | 'sem_sessao'
 
 export function decidirRenovacao(input: {
@@ -104,7 +133,7 @@ export function decidirRenovacao(input: {
   if (!input.abaVisivel) return 'aba_oculta'
   if (!input.autenticado || !input.podeRenovar) return 'sem_permissao'
   if (!input.sessaoAtiva) return input.autenticado ? 'sem_sessao' : 'sem_permissao'
-  if (input.agora - input.ultimaAtividade >= input.inatividadeMs) return 'inativa'
+  if (deveEncerrarPorInatividade(input)) return 'inativa'
   return 'renovar'
 }
 

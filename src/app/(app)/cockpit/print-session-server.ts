@@ -60,14 +60,3 @@ export async function trocarSessaoOperacional(sessaoId: string, _estacaoId: stri
     }
   }
 }
-
-/** Encerra a sessão do operador autenticado antes do sign-out. Sem permissão de encerrar, segue o logout. */
-export async function encerrarSessaoNoLogout() {
-  const perfil = await perfilAutenticado()
-  if (!perfil || !podeOperarImpressao(perfil, 'delete')) return { encerrada: false as const }
-  const db = await client()
-  const sessao = await sessaoAtual(db, perfil as PerfilSessao)
-  if (!sessao) return { encerrada: false as const }
-  await encerrarSessao(db, perfil as PerfilSessao, sessao.id, 'operador')
-  return { encerrada: true as const }
-}

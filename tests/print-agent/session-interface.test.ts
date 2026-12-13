@@ -7,7 +7,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { abrirSessao, codigoErroSessao, encerrarSessao, renovarSessao, sessaoAtual, sessaoDe } from '../../src/lib/print-agent/sessions.ts'
 import {
   POLITICA_SESSAO_OPERACIONAL,
+  aplicarAtividade,
   decidirRenovacao,
+  deveEncerrarPorInatividade,
+  encerramentoOperacionalIdempotente,
+  eventoReiniciaInatividade,
   minutosInatividadeOperador,
   politicaSessaoEmpresa,
   impressoraOperacional,
@@ -69,6 +73,23 @@ describe('interface operacional — unitário', () => {
     assert.equal(decidirRenovacao({ ...base, abaVisivel: true, ultimaAtividade: base.agora - base.inatividadeMs }), 'inativa')
     assert.equal(decidirRenovacao({ ...base, abaVisivel: true, ultimaAtividade: base.agora - base.inatividadeMs - 1 }), 'inativa')
     assert.equal(decidirRenovacao({ ...base, abaVisivel: true }), 'renovar')
+    const duasHoras = 120 * 60 * 1000
+    assert.equal(deveEncerrarPorInatividade({ agora: 1_000, ultimaAtividade: 1_000, inatividadeMs: duasHoras }), false)
+    assert.equal(deveEncerrarPorInatividade({ agora: 1_000 + duasHoras - 1, ultimaAtividade: 1_000, inatividadeMs: duasHoras }), false)
+    assert.equal(deveEncerrarPorInatividade({ agora: 1_000 + duasHoras, ultimaAtividade: 1_000, inatividadeMs: duasHoras }), true)
+    assert.equal(aplicarAtividade(1_000, 'pointerdown', 5_000), 5_000)
+    assert.equal(aplicarAtividade(1_000, 'keydown', 5_000), 5_000)
+    assert.equal(aplicarAtividade(1_000, 'heartbeat', 9_000), 1_000)
+    assert.equal(aplicarAtividade(1_000, 'polling', 9_000), 1_000)
+    assert.equal(aplicarAtividade(1_000, 'lease', 9_000), 1_000)
+    assert.equal(eventoReiniciaInatividade('pointerdown'), true)
+    assert.equal(eventoReiniciaInatividade('keydown'), true)
+    assert.equal(eventoReiniciaInatividade('heartbeat'), false)
+    assert.equal(encerramentoOperacionalIdempotente(null), false)
+    assert.equal(encerramentoOperacionalIdempotente('sessao_inexistente'), true)
+    assert.equal(encerramentoOperacionalIdempotente('sessao_nao_encerravel'), true)
+    assert.equal(encerramentoOperacionalIdempotente('sessao_expirada'), true)
+    assert.equal(encerramentoOperacionalIdempotente('troca_aberta'), false)
     assert.equal(renovarAposConsulta('expirada'), false)
     assert.equal(renovarAposConsulta('ativa'), true)
     const falha = resultadoTrocaFalha()
@@ -115,7 +136,24 @@ describe('interface operacional — unitário', () => {
     assert.match(shell, /Encerrar Sessão/)
     const ui = readFileSync('src/components/print-agent/PrintSessionIndicator.tsx', 'utf8')
     assert.match(ui, /politica\?\.inatividadeMs/)
+    assert.match(ui, /deveEncerrarPorInatividade/)
+    assert.match(ui, /aplicarAtividade\(atividade\.current, evento\.type, Date\.now\(\)\)/)
+    assert.match(ui, /void logout\(\)/)
+    assert.doesNotMatch(ui, /atividade\.current = Date\.now\(\)/)
     assert.doesNotMatch(ui, /15 \* 60 \* 1000/)
+    const logoutFonte = readFileSync('src/app/actions.ts', 'utf8')
+    const encerramento = logoutFonte.slice(logoutFonte.indexOf('export async function logout'), logoutFonte.indexOf('export async function changeMyPassword'))
+    assert.match(encerramento, /await encerrarSessaoNoLogout\(\)/)
+    const posicaoEncerramento = encerramento.indexOf('await encerrarSessaoNoLogout()')
+    const posicaoSignOut = encerramento.indexOf('await supabase.auth.signOut()')
+    assert.ok(posicaoEncerramento >= 0 && posicaoSignOut > posicaoEncerramento)
+    const servidor = readFileSync('src/app/(app)/cockpit/print-session-logout.ts', 'utf8')
+    assert.doesNotMatch(servidor, /['"]use server['"]/)
+    assert.match(servidor, /await encerrarSessao\(db, perfil as PerfilSessao, sessao\.id, 'operador'\)/)
+    assert.match(servidor, /if \(!sessao\) return \{ encerrada: false as const \}/)
+    assert.match(servidor, /encerramentoOperacionalIdempotente\(codigo\)/)
+    assert.match(servidor, /falha ao encerrar a sessão operacional no logoff/)
+    assert.match(logoutFonte, /print-session-logout/)
     const form = readFileSync('src/app/(app)/cockpit/compras/configuracao/ComprasConfigForm.tsx', 'utf8')
     assert.match(form, /Tempo máximo de inatividade do operador/)
     assert.match(form, /somenteLeitura/)
