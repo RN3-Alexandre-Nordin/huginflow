@@ -3,9 +3,9 @@
 | Campo | Valor |
 |---|---|
 | Identificador | B02-C |
-| Versão | 0.2.8 |
-| Status | Aprovado para implementação (v0.2.1); baseline física ATC registrada em B05.7-R1 |
-| Data | 2026-12-13 |
+| Versão | 0.2.9 |
+| Status | Aprovado para implementação (v0.2.1); baseline operacional B05.8.8; layout da etiqueta homologado na impressão integrada |
+| Data | 2026-12-15 |
 | Protocolo HTTP | `v1` |
 | Payload de etiqueta | `print-payload/1` |
 
@@ -831,7 +831,7 @@ O HuginFlow grava payload semântico versionado. O agente gera ZPL só de templa
 }
 ```
 
-`atc-100x40` versão 1 é a etiqueta ATC homologada de 100 × 40 mm, com QR Code e código de barras. **Homologação pendente:** a transcrição exata dos campos do layout. Este contrato não nomeia campos do miolo. `fields` permanece objeto vazio até essa transcrição. O tamanho, o `template_id` e a geração local de ZPL são obrigatórios. ZPL livre não substitui o layout.
+`atc-100x40` versão 1 é a etiqueta ATC de 100 × 40 mm, com QR Code e código de barras. **Layout homologado** na impressão integrada em 15/12/2026 (B05.8.8). Este contrato não nomeia campos do miolo. O tamanho, o `template_id` e a geração local de ZPL são obrigatórios. ZPL livre não substitui o layout.
 
 - O heartbeat declara `templates[]`.
 - Par não suportado não é reservado. O trabalho ainda não iniciado encerra sem envio (`falha_segura`). Não permanece `disponivel` à espera de um agente futuro. Evento no máximo a cada 15 min por par.
@@ -932,12 +932,15 @@ Os testes automatizados cobrem contrato, concorrência e isolamento. A homologa�
 - QLn420 com os parâmetros da seção 8, sem reenvio de etiqueta incerta depois da recuperação.
 - Distinção de duas unidades do mesmo modelo, e o mapeamento MAC→COM, quando essa pendência for executada.
 - Etiqueta ATC de 100 × 40 mm: impressão física confirmada pelo operador em 13/12/2026, com o HuginFlow desta baseline e o Zebra Print Lab `hugin-print-lab-v0.1.1-homologated` (`b7cd715a3a051fc4213ece61786e920651fad2e1`). O contrato HTTP e o `print-payload/1` não mudaram nesse marco.
+- Layout da etiqueta na impressão integrada: homologado em 15/12/2026 (B05.8.8). Fontes funcionais não foram alterados neste marco.
+- Pendências de acompanhamento, sem correção neste marco: desempenho da reconexão Bluetooth; logoff automático após 120 minutos de inatividade; homologação física completa do encerramento da aplicação.
 - Instalador Windows único, sessão do usuário, bandeja, instância única e desinstalação, sem Node, banco ou serviço como pré-requisito.
 
 ## 15. Histórico
 
 | Versão | Data | Nota |
 |---|---|---|
+| 0.2.9 | 2026-12-15 | B05.8.8: congelamento da versão operacional. Layout da etiqueta homologado na impressão integrada. Pendências de acompanhamento: desempenho da reconexão Bluetooth, logoff automático após 120 minutos de inatividade e homologação física completa do encerramento da aplicação. Sem mudança de rotas, estados ou payload. Nota em `docs/RELEASE-B05.8.8-ZEBRA.md`. |
 | 0.2.8 | 2026-12-13 | B05.7-R1: congelamento documental. Confirmação física da etiqueta ATC. Zebra Print Lab `hugin-print-lab-v0.1.1-homologated` (`b7cd715a3a051fc4213ece61786e920651fad2e1`). Sem mudança de rotas, estados ou payload. Nota em `docs/RELEASE-B05.7-R1-ZEBRA.md`. |
 | 0.2.7 | 2026-12-09 | B05.4-C: troca operacional em duas fases (`zpa_trocas`). A sessão anterior permanece até a confirmação física. Sem fila, sem transferência de trabalhos e sem alteração do agente Windows. |
 | 0.2.6 | 2026-12-08 | B05.2-B: `POST /heartbeat` grava presença em `zpa_estacoes` (horário do Postgres, intervalo mínimo de 5 s). A lista administrativa distingue Online, Offline e Sem comunicação. Sem fila, impressão, Bluetooth ou histórico de heartbeats. O agente Windows ainda precisa passar a chamar o endpoint a cada 30 s e honrar `Retry-After`. |

@@ -124,7 +124,7 @@ Alterações não relacionadas continuam só no disco: `docs/homologacao/execuco
 
 ## Próximos desenvolvimentos
 
-- B05.8 — Encerramento seguro, disponibilidade e recuperação do agente.
+- B05.8 — Encerramento seguro, disponibilidade e recuperação do agente. Congelado em B05.8.8 (`docs/RELEASE-B05.8.8-ZEBRA.md`).
 - B05.9 — Reimpressão operacional de etiquetas.
 - B05.10 — Reversão de recebimentos por SKU, caixa e pedido.
 
