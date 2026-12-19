@@ -216,7 +216,7 @@ async function comImpressoras(
   executar: (ctx: AdminCtx) => Promise<void>,
 ): Promise<{ error: string } | { impressoras: LinhaImpressoraEstacao[] }> {
   const ctx = await contextoAdmin()
-  if ('error' in ctx) return { error: ctx.error }
+  if ('error' in ctx) return { error: ctx.error || 'Sem permissão para administrar estações.' }
   try {
     await executar(ctx)
     const impressoras = await consultarImpressorasDaEstacao(ctx.admin, ctx.empresaId, estacaoId)

@@ -304,14 +304,14 @@ describe('fila de impressão B05.4-D2-A', { concurrency: false }, () => {
     const troca = await db.from('zpa_trocas').insert({
       empresa_id: empresaId, sessao_id: sessao, estacao_id: est, operador_usuario_id: op,
       impressora_anterior_id: imp.id, impressora_nova_id: imp2.id, estado: 'solicitada',
-    })
+    }).select('id').single()
     if (troca.error) throw troca.error
     const lidaTroca = await leitura(empresaId, op)
     const aberta = await db.rpc('zpa_criar_trabalho_impressao', {
       p_empresa_id: empresaId, p_operador_usuario_id: op, p_leitura_id: lidaTroca.id,
     })
     assert.equal(aberta.data.motivo_falha, 'troca_aberta')
-    await db.from('zpa_trocas').delete().eq('id', troca.data?.[0]?.id ?? '')
+    await db.from('zpa_trocas').delete().eq('id', troca.data?.id ?? '')
 
     const outraEmpresa = await empresa()
     const vazou = await db.rpc('zpa_criar_trabalho_impressao', {

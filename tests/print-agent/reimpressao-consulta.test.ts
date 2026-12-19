@@ -202,6 +202,7 @@ describe('reimpressão na consulta de recebimentos B05.9.2', { concurrency: fals
     codigo?: string
   }) {
     const quantidade = input.quantidade ?? 2
+    const aceita = input.aceita
     const local = await db.from('cad_locais_estoque').insert({
       empresa_id: input.empresaId, codigo: `LC-${randomUUID().slice(0, 6)}`, nome: 'Local consulta',
     }).select('id').single()
@@ -217,8 +218,8 @@ describe('reimpressão na consulta de recebimentos B05.9.2', { concurrency: fals
       codigo_lido: input.codigo || `LIDO-${randomUUID().slice(0, 6)}`,
       codigo_normalizado: input.codigo || 'LIDO',
       quantidade,
-      quantidade_recebida: input.aceita === undefined ? quantidade : input.aceita,
-      quantidade_excedente: input.aceita === undefined ? 0 : quantidade - input.aceita,
+      quantidade_recebida: aceita == null ? quantidade : aceita,
+      quantidade_excedente: aceita == null ? 0 : quantidade - aceita,
       imprimiu_etiqueta: false,
     }).select('id').single()
     if (gravada.error || !gravada.data) throw gravada.error
