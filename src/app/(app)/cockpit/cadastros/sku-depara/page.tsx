@@ -15,7 +15,7 @@ function sanitizeSearchTerm(raw: string) {
 }
 
 export default async function SkuDeparaPage(props: {
-  searchParams: Promise<{ q?: string }>
+  searchParams: Promise<{ q?: string; page?: string }>
 }) {
   const me = await getMyProfile()
   if (!hasPermission(me, 'skus', 'view')) {
@@ -35,38 +35,112 @@ export default async function SkuDeparaPage(props: {
   const searchParams = await props.searchParams
   const q = typeof searchParams.q === 'string' ? searchParams.q : ''
   const term = sanitizeSearchTerm(q).toLowerCase()
+  const page = Math.max(1, Number(searchParams.page) || 1)
+  const pageSize = 50
+  const from = (page - 1) * pageSize
+  const to = from + pageSize - 1
 
   const supabase = await createClient()
-  let query = supabase
-    .from('cad_sku_depara')
-    .select(
-      'id, codigo_parceiro, ativo, observacao, cad_skus(codigo, nome), crm_leads(nome)',
-    )
-    .order('created_at', { ascending: false })
+  let listError: string | null = null
+  type Row = {
+    id: string
+    codigo_parceiro: string
+    ativo: boolean
+    sku: { codigo?: string; nome?: string } | null
+    pessoa: { nome?: string } | null
+  }
+  let rows: Row[] = []
 
-  if (me?.role_global !== 'superadmin') {
-    query = query.eq('empresa_id', me?.empresa_id ?? '')
+  const empresaId = me?.empresa_id
+  if (me?.role_global !== 'superadmin' && !empresaId) {
+    listError = 'Não foi possível identificar a empresa do usuário.'
+  } else {
+    let skuIds: string[] = []
+    let pessoaIds: string[] = []
+    if (term) {
+      const quoted = `"%${term.replace(/"/g, '')}%"`
+      let skuQ = supabase.from('cad_skus').select('id').or(`codigo.ilike.${quoted},nome.ilike.${quoted}`).limit(200)
+      let pessoaQ = supabase
+        .from('crm_leads')
+        .select('id')
+        .or(`nome.ilike.${quoted},codigo_externo.ilike.${quoted}`)
+        .limit(200)
+      if (me?.role_global !== 'superadmin' && empresaId) {
+        skuQ = skuQ.eq('empresa_id', empresaId)
+        pessoaQ = pessoaQ.eq('empresa_id', empresaId)
+      }
+      const [skuMatch, pessoaMatch] = await Promise.all([skuQ, pessoaQ])
+      if (skuMatch.error || pessoaMatch.error) {
+        listError = 'Não foi possível pesquisar os de-paras.'
+      } else {
+        skuIds = (skuMatch.data ?? []).map((row) => row.id)
+        pessoaIds = (pessoaMatch.data ?? []).map((row) => row.id)
+      }
+    }
+
+    if (!listError) {
+      let query = supabase
+        .from('cad_sku_depara')
+        .select('id, sku_id, pessoa_id, codigo_parceiro, ativo')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to)
+
+      if (me?.role_global !== 'superadmin' && empresaId) {
+        query = query.eq('empresa_id', empresaId)
+      }
+
+      if (term) {
+        const quoted = `"%${term.replace(/"/g, '')}%"`
+        const filters = [
+          `codigo_parceiro.ilike.${quoted}`,
+          `observacao.ilike.${quoted}`,
+        ]
+        if (skuIds.length) filters.push(`sku_id.in.(${skuIds.join(',')})`)
+        if (pessoaIds.length) filters.push(`pessoa_id.in.(${pessoaIds.join(',')})`)
+        query = query.or(filters.join(','))
+      }
+
+      const { data, error } = await query
+      if (error) {
+        listError = 'Não foi possível carregar os de-paras.'
+      } else {
+        const pageRows = data ?? []
+        const pageSkuIds = [...new Set(pageRows.map((row) => row.sku_id))]
+        const pagePessoaIds = [...new Set(pageRows.map((row) => row.pessoa_id))]
+        const [skusRes, pessoasRes] = await Promise.all([
+          pageSkuIds.length
+            ? supabase.from('cad_skus').select('id, codigo, nome').in('id', pageSkuIds)
+            : Promise.resolve({ data: [], error: null }),
+          pagePessoaIds.length
+            ? supabase.from('crm_leads').select('id, nome').in('id', pagePessoaIds)
+            : Promise.resolve({ data: [], error: null }),
+        ])
+        if (skusRes.error || pessoasRes.error) {
+          listError = 'Não foi possível carregar SKU e fornecedor dos de-paras.'
+        } else {
+          const skus = new Map((skusRes.data ?? []).map((sku) => [sku.id, sku]))
+          const pessoas = new Map((pessoasRes.data ?? []).map((pessoa) => [pessoa.id, pessoa]))
+          rows = pageRows.map((row) => ({
+            id: row.id,
+            codigo_parceiro: row.codigo_parceiro,
+            ativo: row.ativo,
+            sku: skus.get(row.sku_id) ?? null,
+            pessoa: pessoas.get(row.pessoa_id) ?? null,
+          }))
+        }
+      }
+    }
   }
 
-  const { data: allRows } = await query
-  const rows =
-    term && allRows
-      ? allRows.filter((row) => {
-          const sku = row.cad_skus as { codigo?: string; nome?: string } | null
-          const pessoa = row.crm_leads as { nome?: string } | null
-          const hay = [
-            sku?.codigo,
-            sku?.nome,
-            pessoa?.nome,
-            row.codigo_parceiro,
-            row.observacao,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase()
-          return hay.includes(term)
-        })
-      : allRows
+  const hasNext = !listError && rows.length === pageSize
+  const pageHref = (nextPage: number) => {
+    const params = new URLSearchParams()
+    if (q) params.set('q', q)
+    if (nextPage > 1) params.set('page', String(nextPage))
+    const qs = params.toString()
+    return qs ? `/cockpit/cadastros/sku-depara?${qs}` : '/cockpit/cadastros/sku-depara'
+  }
 
   return (
     <div data-testid="sku-depara-page" className="space-y-6 pb-20">
@@ -88,7 +162,7 @@ export default async function SkuDeparaPage(props: {
       <div className="flex items-center gap-4 rounded-xl border border-[#ffffff0a] bg-[#111111] p-4 shadow-lg">
         <DebouncedSearchBox
           initialQuery={q}
-          placeholder="Buscar por SKU, pessoa ou cód. parceiro..."
+          placeholder="Buscar por SKU, fornecedor, cód. do fornecedor ou cód. parceiro..."
         />
         {q && (
           <Link
@@ -101,7 +175,13 @@ export default async function SkuDeparaPage(props: {
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-[#ffffff0a] bg-[#111111] shadow-2xl">
-        {!rows?.length ? (
+        {listError ? (
+          <div className="py-20 text-center">
+            <Link2 className="mx-auto mb-4 h-12 w-12 text-red-500/40" />
+            <p className="text-white font-bold">{listError}</p>
+            <p className="mt-2 text-sm text-gray-500">A consulta falhou. Os cadastros não foram alterados.</p>
+          </div>
+        ) : !rows.length ? (
           <div className="py-20 text-center">
             <Link2 className="mx-auto mb-4 h-12 w-12 text-gray-700 opacity-30" />
             <p className="text-white font-bold">
@@ -128,17 +208,15 @@ export default async function SkuDeparaPage(props: {
             </thead>
             <tbody className="divide-y divide-[#ffffff0a]">
               {rows.map((row) => {
-                const sku = row.cad_skus as { codigo?: string; nome?: string } | null
-                const pessoa = row.crm_leads as { nome?: string } | null
                 return (
                   <tr key={row.id} className="group hover:bg-[#ffffff03]">
                     <td className="px-6 py-4">
                       <div className="font-mono text-[11px] font-bold text-[#2BAADF]">
-                        {sku?.codigo}
+                        {row.sku?.codigo}
                       </div>
-                      <div className="text-white font-semibold">{sku?.nome}</div>
+                      <div className="text-white font-semibold">{row.sku?.nome}</div>
                     </td>
-                    <td className="px-6 py-4">{pessoa?.nome || '—'}</td>
+                    <td className="px-6 py-4">{row.pessoa?.nome || '—'}</td>
                     <td className="px-6 py-4">
                       <span className="font-mono text-xs text-white">{row.codigo_parceiro}</span>
                       {!row.ativo && (
@@ -175,6 +253,25 @@ export default async function SkuDeparaPage(props: {
               })}
             </tbody>
           </table>
+        )}
+        {!listError && (page > 1 || hasNext) && (
+          <div className="flex items-center justify-between border-t border-[#ffffff0a] px-6 py-3 text-xs text-gray-500">
+            <span>
+              {rows.length ? `${from + 1}–${from + rows.length}` : 'Sem mais registros'}
+            </span>
+            <div className="flex gap-3">
+              {page > 1 && (
+                <Link href={pageHref(page - 1)} className="font-semibold text-[#2BAADF] hover:text-white">
+                  Anterior
+                </Link>
+              )}
+              {hasNext && (
+                <Link href={pageHref(page + 1)} className="font-semibold text-[#2BAADF] hover:text-white">
+                  Próxima
+                </Link>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>

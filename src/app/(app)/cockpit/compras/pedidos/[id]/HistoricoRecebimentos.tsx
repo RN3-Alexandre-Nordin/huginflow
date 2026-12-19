@@ -1,9 +1,14 @@
 'use client'
 
-import { Info } from 'lucide-react'
+import { Info, Printer } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { rotuloDestinoHistorico, rotuloDestinoLeitura, type DestinoRecebimento } from '@/lib/compras/destino-recebimento'
+import { useRouter } from 'next/navigation'
+import { STATUS_ETIQUETA } from '@/lib/compras/etiqueta-consulta'
+import { BotaoReversao, useReversaoRecebimento } from './ReversaoRecebimento'
+import { agruparConsulta, type AlocacaoItem, type ItemConsulta, type LinhaConsulta } from './consulta-recebimento'
+import ReimpressaoEtiqueta from './ReimpressaoEtiqueta'
 
 type Destino = DestinoRecebimento
 
@@ -20,8 +25,9 @@ type ItemEvento = {
   quantidadeFisica: number | string | null
   divergenciaQuantidade: number | string | null
   divergenciaPreco: number | string | null
-  caixas: Array<string | undefined>
+  caixas: Array<string | { id?: string | null; codigo?: string | null }>
   destinos: Destino[]
+  alocacao?: AlocacaoItem
 }
 
 type Evento = {
@@ -36,6 +42,18 @@ type Evento = {
 }
 
 type Pagina = { page: number; pageSize: number; total: number; eventos: Evento[] }
+
+type EmissaoDetalhe = {
+  leituraId: string
+  emissoes: Array<{
+    trabalhoId: string
+    status: string
+    em: string
+    operador: string | null
+    estacao: string | null
+    impressora: string | null
+  }>
+}
 
 type Detalhe = {
   observacao: string | null
@@ -63,8 +81,6 @@ type Detalhe = {
     codigoLido: string | null
   }>
 }
-
-type Linha = { evento: Evento; item: ItemEvento | null }
 
 function contratoPagina(corpo: unknown): corpo is Pagina {
   if (!corpo || typeof corpo !== 'object') return false
@@ -98,11 +114,15 @@ function destinoLabel(destinos: Destino[] | null | undefined) {
   return destinos.map((destino) => rotuloDestinoHistorico(destino)).join(', ')
 }
 
-function caixasLabel(caixas: Array<string | undefined> | null | undefined) {
+function caixasLabel(caixas: ItemEvento['caixas'] | null | undefined) {
   if (!Array.isArray(caixas)) return '—'
-  const codigos = caixas.map((caixa) => caixa?.trim()).filter((caixa): caixa is string => !!caixa)
+  const codigos = caixas
+    .map((caixa) => (typeof caixa === 'string' ? caixa : caixa?.codigo || '')?.trim())
+    .filter((caixa): caixa is string => !!caixa)
   return codigos.length ? codigos.join(', ') : '—'
 }
+
+type FiltrosConsulta = { caixa: string; sku: string }
 
 function dataHora(iso: string) {
   const data = new Date(iso)
@@ -113,35 +133,57 @@ function dataHora(iso: string) {
   }
 }
 
-const COLUNAS = [
-  'Data',
-  'Hora',
-  'Caixa',
-  'SKU',
-  'Descrição',
-  'Qtd. pedido',
-  'Recebido na etapa',
-  'Acumulado',
-  'Saldo pendente',
-  'Unidade',
-  'Destino',
-  'Operador',
-  '',
-] as const
+function itemConsulta(item: ItemEvento): ItemConsulta {
+  return {
+    recebimentoItemId: item.recebimentoItemId,
+    pedidoItemId: item.pedidoItemId,
+    skuCodigo: item.skuCodigo,
+    descricao: item.descricao,
+    unidade: item.unidade,
+    quantidadeEvento: item.quantidadeEvento,
+    destinos: item.destinos,
+    alocacao:
+      item.alocacao || {
+        tipo: 'indisponivel',
+        motivo: 'A distribuição por caixa não veio na consulta.',
+      },
+  }
+}
 
-export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }) {
+export default function HistoricoRecebimentos({
+  pedidoId,
+  pedidoNumero,
+  podeImprimir,
+  podeReverter,
+}: {
+  pedidoId: string
+  pedidoNumero: string
+  podeImprimir: boolean
+  podeReverter: boolean
+}) {
+  const router = useRouter()
   const [pagina, setPagina] = useState<Pagina | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [carregando, setCarregando] = useState(false)
+  const [caixa, setCaixa] = useState('')
+  const [sku, setSku] = useState('')
+  const [filtros, setFiltros] = useState<FiltrosConsulta>({ caixa: '', sku: '' })
   const [selecionado, setSelecionado] = useState<{ evento: Evento; item: ItemEvento | null } | null>(null)
+  const [reimpressao, setReimpressao] = useState<LinhaConsulta | null>(null)
+  const [avisoEmissao, setAvisoEmissao] = useState<string | null>(null)
+  const [emissoesDetalhe, setEmissoesDetalhe] = useState<EmissaoDetalhe[] | null>(null)
   const [detalhes, setDetalhes] = useState<Record<string, Detalhe | { erro: string }>>({})
   const [detalheCarregando, setDetalheCarregando] = useState<string | null>(null)
   const listaControle = useRef<AbortController | null>(null)
   const listaSeq = useRef(0)
   const detalheControle = useRef<AbortController | null>(null)
   const detalheSeq = useRef(0)
+  const reversao = useReversaoRecebimento(pedidoId, () => {
+    void carregar(pagina?.page || 1, filtros)
+    router.refresh()
+  })
 
-  async function carregar(page: number) {
+  async function carregar(page: number, ativos: FiltrosConsulta = filtros) {
     listaControle.current?.abort()
     const controle = new AbortController()
     listaControle.current = controle
@@ -151,8 +193,11 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
     setCarregando(true)
     setErro(null)
     try {
+      const params = new URLSearchParams({ page: String(page) })
+      if (ativos.caixa.trim()) params.set('caixa', ativos.caixa.trim())
+      if (ativos.sku.trim()) params.set('sku', ativos.sku.trim())
       const resposta = await fetch(
-        `/api/compras/pedidos/${pedido}/historico-recebimentos?page=${page}`,
+        `/api/compras/pedidos/${pedido}/historico-recebimentos?${params.toString()}`,
         { signal: controle.signal },
       )
       const corpo: unknown = await resposta.json()
@@ -183,6 +228,19 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
 
   function abrirDetalhe(evento: Evento, item: ItemEvento | null) {
     setSelecionado({ evento, item })
+    setEmissoesDetalhe(null)
+    if (podeImprimir && item) {
+      const params = new URLSearchParams({
+        recebimentoId: evento.recebimentoId,
+        recebimentoItemId: item.recebimentoItemId,
+      })
+      void fetch(`/api/compras/pedidos/${pedidoId}/historico-recebimentos/etiquetas?${params.toString()}`)
+        .then((resposta) => (resposta.ok ? resposta.json() : null))
+        .then((corpo: { etiquetas?: EmissaoDetalhe[] } | null) => {
+          setEmissoesDetalhe(corpo?.etiquetas || [])
+        })
+        .catch(() => setEmissoesDetalhe([]))
+    }
     if (detalhes[evento.recebimentoId] || detalheCarregando === evento.recebimentoId) return
     detalheControle.current?.abort()
     const controle = new AbortController()
@@ -230,7 +288,10 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
     setSelecionado(null)
     setDetalhes({})
     setDetalheCarregando(null)
-    void carregar(1)
+    setCaixa('')
+    setSku('')
+    setFiltros({ caixa: '', sku: '' })
+    void carregar(1, { caixa: '', sku: '' })
     return () => {
       listaSeq.current += 1
       listaControle.current?.abort()
@@ -242,14 +303,14 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
   }, [pedidoId])
 
   const eventos = pagina?.eventos || []
-  const linhas: Linha[] = []
-  for (const evento of eventos) {
-    if (evento.itens.length === 0) {
-      linhas.push({ evento, item: null })
-      continue
-    }
-    for (const item of evento.itens) linhas.push({ evento, item })
-  }
+  const grupos = agruparConsulta(
+    eventos.map((evento) => ({
+      recebimentoId: evento.recebimentoId,
+      efetivadoEm: evento.efetivadoEm,
+      usuarioNome: evento.usuarioNome,
+      itens: evento.itens.map((item) => itemConsulta(item)),
+    })),
+  )
   const total = pagina?.total || 0
   const page = pagina?.page || 1
   const pageSize = pagina?.pageSize || 10
@@ -259,90 +320,212 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
 
   return (
     <section className="min-w-0 rounded-2xl border border-[#ffffff0a] bg-[#111111] p-5">
-      <h3 className="text-sm font-semibold text-white">Histórico de recebimentos</h3>
-      <p className="mt-1 text-xs text-gray-500">
-        Uma linha por item de recebimento. A paginação avança por evento de recebimento e mantém todos os itens do evento na mesma página. Quantidade física e movimento de estoque aparecem só no detalhe.
-      </p>
+      <div className="sticky top-0 z-20 -mx-5 mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-[#ffffff08] bg-[#111111] px-5 py-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-white">Recebimentos do pedido {pedidoNumero}</h3>
+          <p className="mt-1 text-xs text-gray-500">
+            Agrupados por caixa. A paginação percorre os recebimentos do pedido inteiro. Quantidade física, divergência e movimento de estoque aparecem no detalhe.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-xl border border-[#ffffff14] px-3 py-2 text-xs font-semibold text-gray-200"
+            onClick={() => void reversao.abrirHistorico()}
+          >
+            Histórico de reversões
+          </button>
+          {podeReverter ? (
+            <BotaoReversao rotulo="Reverter pedido" onClick={() => void reversao.solicitar({ tipo: 'pedido' })} />
+          ) : null}
+        </div>
+      </div>
+      <form
+        className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
+        onSubmit={(evento) => {
+          evento.preventDefault()
+          const ativos = { caixa: caixa.trim(), sku: sku.trim() }
+          setFiltros(ativos)
+          void carregar(1, ativos)
+        }}
+      >
+        <label className="block text-xs text-gray-400">
+          Caixa
+          <input
+            value={caixa}
+            onChange={(evento) => setCaixa(evento.target.value)}
+            placeholder="Código da caixa"
+            className="mt-1 w-full rounded-xl border border-[#ffffff14] bg-[#0A0A0A] px-3 py-2 text-sm text-white outline-none focus:border-[#2BAADF]/50"
+          />
+        </label>
+        <label className="block text-xs text-gray-400">
+          SKU
+          <input
+            value={sku}
+            onChange={(evento) => setSku(evento.target.value)}
+            placeholder="Código ou descrição"
+            className="mt-1 w-full rounded-xl border border-[#ffffff14] bg-[#0A0A0A] px-3 py-2 text-sm text-white outline-none focus:border-[#2BAADF]/50"
+          />
+        </label>
+        <div className="flex items-end gap-2">
+          <button type="submit" className="rounded-xl bg-[#2BAADF] px-4 py-2 text-sm font-semibold text-white">
+            Filtrar
+          </button>
+          <button
+            type="button"
+            className="rounded-xl border border-[#ffffff14] px-4 py-2 text-sm font-semibold text-gray-300"
+            onClick={() => {
+              setCaixa('')
+              setSku('')
+              setFiltros({ caixa: '', sku: '' })
+              void carregar(1, { caixa: '', sku: '' })
+            }}
+          >
+            Limpar filtros
+          </button>
+        </div>
+      </form>
       {carregando ? <p className="mt-3 text-sm text-gray-400">Carregando histórico…</p> : null}
       {erro ? <p className="mt-3 text-sm text-red-300">{erro}</p> : null}
       {!carregando && !erro && pagina && eventos.length === 0 ? (
         <p className="mt-3 text-sm text-gray-500">Este pedido não tem recebimento comercial.</p>
       ) : null}
-      {eventos.length > 0 ? (
-        <div className="mt-4 max-w-full overflow-auto rounded-xl border border-[#ffffff08]" style={{ maxHeight: 'min(70vh, 42rem)' }}>
-          <table className="w-full min-w-[72rem] border-separate border-spacing-0 text-left text-xs">
-            <thead className="text-[10px] uppercase tracking-wide text-gray-500">
-              <tr>
-                {COLUNAS.map((coluna, indice) => (
-                  <th
-                    key={`${coluna}-${indice}`}
-                    className={`sticky top-0 z-10 whitespace-nowrap border-b border-[#ffffff08] bg-[#0A0A0A] px-3 py-2.5 ${
-                      indice >= 5 && indice <= 8 ? 'text-right' : indice === 12 ? 'text-right' : ''
-                    }`}
-                  >
-                    {coluna === '' ? 'Detalhe' : coluna}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {linhas.map(({ evento, item }) => {
-                const momento = dataHora(evento.efetivadoEm)
-                if (!item) {
-                  return (
-                    <tr key={evento.recebimentoId} className="border-t border-[#ffffff08]">
-                      <td className="whitespace-nowrap px-3 py-2.5 text-gray-300">{momento.data}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-gray-300">{momento.hora}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-gray-300">{caixasLabel(evento.caixas)}</td>
-                      <td className="px-3 py-2.5 text-red-300" colSpan={9}>
-                        Os itens deste recebimento não puderam ser carregados por completo.
-                      </td>
-                      <td className="px-3 py-2.5 text-right">
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#ffffff14] px-2 py-1 text-[11px] text-gray-200 hover:bg-[#ffffff08]"
-                          onClick={() => abrirDetalhe(evento, null)}
-                        >
-                          <Info className="h-3.5 w-3.5" />
-                          Detalhes
-                        </button>
-                      </td>
+      {eventos.some((evento) => evento.itens.length === 0) ? (
+        <div className="mt-4 space-y-2">
+          {eventos
+            .filter((evento) => evento.itens.length === 0)
+            .map((evento) => (
+              <div key={evento.recebimentoId} className="flex items-center justify-between gap-3 rounded-xl border border-[#ffffff08] px-3 py-2 text-sm text-red-300">
+                <span>Os itens deste recebimento não puderam ser carregados por completo. {caixasLabel(evento.caixas)}</span>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#ffffff14] px-2 py-1 text-[11px] text-gray-200"
+                  onClick={() => abrirDetalhe(evento, null)}
+                >
+                  <Info className="h-3.5 w-3.5" />
+                  Detalhes
+                </button>
+              </div>
+            ))}
+        </div>
+      ) : null}
+      {grupos.length > 0 ? (
+        <div className="mt-4 space-y-4">
+          {grupos.map((grupo) => (
+            <section key={grupo.chave} className="overflow-hidden rounded-xl border border-[#ffffff08]">
+              <header className="flex flex-wrap items-center justify-between gap-2 bg-[#0A0A0A] px-3 py-2">
+                <h4 className="text-sm font-semibold text-white">{grupo.titulo}</h4>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {grupo.situacao ? (
+                    <span className="text-[11px] uppercase tracking-wide text-gray-400">{grupo.situacao}</span>
+                  ) : null}
+                  {podeReverter && grupo.linhas.some((linha) => linha.caixaId) ? (
+                    <BotaoReversao
+                      rotulo="Reverter caixa"
+                      onClick={() =>
+                        void reversao.solicitar({
+                          tipo: 'caixa',
+                          caixaId: grupo.linhas.find((linha) => linha.caixaId)?.caixaId,
+                          caixaCodigo: grupo.titulo,
+                        })
+                      }
+                    />
+                  ) : null}
+                </div>
+              </header>
+              {grupo.aviso ? <p className="border-b border-[#ffffff08] px-3 py-2 text-xs text-amber-200">{grupo.aviso}</p> : null}
+              <div className="overflow-auto">
+                <table className="w-full min-w-[48rem] text-left text-xs">
+                  <thead className="text-[10px] uppercase tracking-wide text-gray-500">
+                    <tr>
+                      {['SKU', 'Descrição', 'Qtd. recebida', 'Unidade', 'Destino', 'Data', 'Operador', ''].map((coluna) => (
+                        <th key={coluna || 'detalhe'} className="whitespace-nowrap px-3 py-2">
+                          {coluna || 'Detalhe'}
+                        </th>
+                      ))}
                     </tr>
-                  )
-                }
-                const pendente = Number(item.quantidadePendenteApos)
-                return (
-                  <tr key={item.recebimentoItemId} className="hover:bg-[#ffffff04]">
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-gray-300">{momento.data}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 tabular-nums text-gray-300">{momento.hora}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-gray-300">{caixasLabel(item.caixas)}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 font-mono text-gray-200">{item.skuCodigo || '—'}</td>
-                    <td className="max-w-[16rem] border-t border-[#ffffff08] px-3 py-2.5 text-white">{item.descricao || '—'}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-right tabular-nums text-gray-300">{qtd(item.quantidadePedidoAtual)}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-right tabular-nums font-medium text-[#7DDBF5]">{qtd(item.quantidadeEvento)}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-right tabular-nums text-gray-300">{qtd(item.quantidadeAcumulada)}</td>
-                    <td className={`whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-right tabular-nums ${pendente > 0 ? 'text-amber-200' : 'text-gray-400'}`}>
-                      {qtd(item.quantidadePendenteApos)}
-                    </td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-gray-300">{item.unidade || '—'}</td>
-                    <td className="max-w-[18rem] border-t border-[#ffffff08] px-3 py-2.5 text-gray-300">{destinoLabel(item.destinos)}</td>
-                    <td className="whitespace-nowrap border-t border-[#ffffff08] px-3 py-2.5 text-gray-300">{evento.usuarioNome || '—'}</td>
-                    <td className="border-t border-[#ffffff08] px-3 py-2.5 text-right">
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#ffffff14] px-2 py-1 text-[11px] text-gray-200 hover:bg-[#ffffff08]"
-                        onClick={() => abrirDetalhe(evento, item)}
-                        aria-label={`Detalhes do recebimento ${evento.recebimentoId}`}
-                      >
-                        <Info className="h-3.5 w-3.5" />
-                        Detalhes
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                  </thead>
+                  <tbody>
+                    {grupo.linhas.map((linha) => {
+                      const evento = eventos.find((item) => item.recebimentoId === linha.recebimentoId)
+                      const item = evento?.itens.find((atual) => atual.recebimentoItemId === linha.recebimentoItemId) || null
+                      const momento = dataHora(linha.efetivadoEm)
+                      return (
+                        <tr
+                          key={linha.chave}
+                          className="border-t border-[#ffffff08]"
+                          data-recebimento-id={linha.recebimentoId}
+                          data-recebimento-item-id={linha.recebimentoItemId}
+                          data-caixa-id={linha.caixaId || ''}
+                          data-leitura-ids={linha.leituraIds.join(',')}
+                        >
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-gray-200">{linha.skuCodigo || '—'}</td>
+                          <td className="max-w-[16rem] px-3 py-2 text-white">
+                            {linha.descricao || '—'}
+                            {linha.aviso ? <span className="mt-1 block text-[11px] text-amber-200">{linha.aviso}</span> : null}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 tabular-nums text-[#7DDBF5]">
+                            {qtd(linha.quantidade)}
+                            {linha.quantidadeNaoAtribuida ? (
+                              <span className="mt-1 block text-[10px] text-amber-200">não atribuída por caixa</span>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2 text-gray-300">{linha.unidade || '—'}</td>
+                          <td className="max-w-[14rem] px-3 py-2 text-gray-300">{destinoLabel(item?.destinos)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-gray-300">
+                            {momento.data} {momento.hora}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-gray-300">{linha.usuarioNome || '—'}</td>
+                          <td className="px-3 py-2 text-right">
+                            <span className="inline-flex items-center justify-end gap-1">
+                              {podeReverter && evento && item ? (
+                                <BotaoReversao
+                                  denso
+                                  rotulo={`Reverter recebimento de ${linha.skuCodigo || 'SKU'}`}
+                                  onClick={() =>
+                                    void reversao.solicitar({
+                                      tipo: 'sku',
+                                      recebimentoItemId: linha.recebimentoItemId,
+                                      caixaId: linha.caixaId,
+                                      sku: linha.skuCodigo,
+                                      descricao: linha.descricao,
+                                      caixaCodigo: grupo.titulo,
+                                    })
+                                  }
+                                />
+                              ) : null}
+                              {podeImprimir && evento && item ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center rounded-lg border border-[#ffffff14] p-1.5 text-gray-200 hover:bg-[#ffffff08]"
+                                  title="Reimprimir etiqueta"
+                                  aria-label={`Reimprimir etiqueta de ${linha.skuCodigo || 'item'}`}
+                                  onClick={() => setReimpressao(linha)}
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                </button>
+                              ) : null}
+                              {evento ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#ffffff14] px-2 py-1 text-[11px] text-gray-200 hover:bg-[#ffffff08]"
+                                  onClick={() => abrirDetalhe(evento, item)}
+                                  aria-label={`Detalhes do recebimento ${linha.recebimentoId}`}
+                                >
+                                  <Info className="h-3.5 w-3.5" />
+                                  Detalhes
+                                </button>
+                              ) : null}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ))}
         </div>
       ) : null}
       {eventos.some((evento) => evento.indisponivel && evento.itens.length > 0) ? (
@@ -353,7 +536,7 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
       {pagina && total > 0 ? (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
           <p className="text-xs text-gray-500">
-            Página {page} de {paginas} · {total} evento(s) de recebimento. Os itens de um evento permanecem juntos.
+            Página {page} de {paginas} · {total} recebimento(s) deste pedido. Os filtros consideram o pedido inteiro, não só esta página.
           </p>
           {total > pageSize ? (
             <div className="flex items-center gap-3">
@@ -361,7 +544,7 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
                 type="button"
                 className="text-gray-300 disabled:text-gray-600"
                 disabled={page <= 1 || carregando}
-                onClick={() => void carregar(page - 1)}
+                onClick={() => void carregar(page - 1, filtros)}
               >
                 Anterior
               </button>
@@ -369,7 +552,7 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
                 type="button"
                 className="text-gray-300 disabled:text-gray-600"
                 disabled={page >= paginas || carregando}
-                onClick={() => void carregar(page + 1)}
+                onClick={() => void carregar(page + 1, filtros)}
               >
                 Próxima
               </button>
@@ -413,13 +596,78 @@ export default function HistoricoRecebimentos({ pedidoId }: { pedidoId: string }
               ) : null}
               {detalheAberto && 'erro' in detalheAberto ? <p className="text-red-300">{detalheAberto.erro}</p> : null}
               {detalheAberto && !('erro' in detalheAberto) ? (
-                <DetalhePainel detalhe={detalheAberto} item={selecionado.item} observacaoEvento={selecionado.evento.observacao} />
+                <DetalhePainel
+                  detalhe={detalheAberto}
+                  item={selecionado.item}
+                  observacaoEvento={selecionado.evento.observacao}
+                  emissoes={emissoesDetalhe}
+                />
               ) : null}
             </div>
           </div>
         </div>
       ) : null}
+      {reversao.sucesso ? (
+        <p role="status" className="mt-3 rounded-xl border border-emerald-800/50 bg-emerald-950/40 px-3 py-2 text-sm text-emerald-100">
+          {reversao.sucesso}
+        </p>
+      ) : null}
+      {reversao.painel}
+      {avisoEmissao ? (
+        <p role="status" className="mt-3 rounded-xl border border-[#2BAADF]/30 bg-[#2BAADF]/10 px-3 py-2 text-sm text-[#9ad8f2]">
+          {avisoEmissao}
+        </p>
+      ) : null}
+      {reimpressao ? (
+        <ReimpressaoEtiqueta
+          pedidoId={pedidoId}
+          pedidoNumero={pedidoNumero}
+          linha={reimpressao}
+          onFechar={() => setReimpressao(null)}
+          onEnviada={() => {
+            const atual = reimpressao
+            setReimpressao(null)
+            setAvisoEmissao('Etiqueta enviada à impressora')
+            void carregar(page, filtros)
+            if (selecionado?.item && atual && selecionado.item.recebimentoItemId === atual.recebimentoItemId) {
+              const params = new URLSearchParams({
+                recebimentoId: atual.recebimentoId,
+                recebimentoItemId: atual.recebimentoItemId,
+              })
+              void fetch(`/api/compras/pedidos/${pedidoId}/historico-recebimentos/etiquetas?${params.toString()}`)
+                .then((resposta) => (resposta.ok ? resposta.json() : null))
+                .then((corpo: { etiquetas?: EmissaoDetalhe[] } | null) => {
+                  setEmissoesDetalhe(corpo?.etiquetas || [])
+                })
+                .catch(() => setEmissoesDetalhe([]))
+            }
+          }}
+        />
+      ) : null}
     </section>
+  )
+}
+
+function EmissaoLinha({
+  emissoes,
+}: {
+  emissoes: EmissaoDetalhe['emissoes'] | null
+}) {
+  if (!emissoes) return <p className="text-gray-500">Carregando emissões desta etiqueta…</p>
+  if (emissoes.length === 0) return <p>Nenhuma emissão de etiqueta registrada para esta leitura.</p>
+  return (
+    <div className="mt-1 space-y-1">
+      <p className="text-[10px] uppercase tracking-widest text-gray-500">Emissões</p>
+      {emissoes.map((emissao) => {
+        const momento = dataHora(emissao.em)
+        return (
+          <p key={emissao.trabalhoId}>
+            {momento.data} {momento.hora} · {emissao.operador || '—'} · {emissao.estacao || '—'} · {emissao.impressora || '—'} ·{' '}
+            {STATUS_ETIQUETA[emissao.status] || emissao.status}
+          </p>
+        )
+      })}
+    </div>
   )
 }
 
@@ -427,10 +675,12 @@ function DetalhePainel({
   detalhe,
   item,
   observacaoEvento,
+  emissoes,
 }: {
   detalhe: Detalhe
   item: ItemEvento | null
   observacaoEvento: string | null
+  emissoes: EmissaoDetalhe[] | null
 }) {
   const observacao = detalhe.observacao ?? observacaoEvento
   const leituras = item
@@ -473,6 +723,7 @@ function DetalhePainel({
                   <p>Quantidade comercial aceita: {qtd(leitura.quantidadeRecebida)}</p>
                   <p>Movimento de estoque: {movimento}</p>
                   <p>Destino: {destino}</p>
+                  <EmissaoLinha emissoes={emissoes?.find((atual) => atual.leituraId === leitura.id)?.emissoes || null} />
                 </li>
               )
             })}

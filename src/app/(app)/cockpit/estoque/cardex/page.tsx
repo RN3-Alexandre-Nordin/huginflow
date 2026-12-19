@@ -24,8 +24,9 @@ import {
   cardexLocalFiltroOr,
   planCardexConsulta,
 } from '@/lib/estoque/cardex-filters.mjs'
-import { BUSCA_LIMITE, filtroCodigosSku, filtroNomeSku, ordenarPorCodigo } from '@/lib/estoque/busca-cadastro.mjs'
+import { buscarCadastroEstoque, type ClienteBusca } from '@/lib/estoque/buscar-cadastro'
 import { EstoqueBuscaCampo } from '../busca-campo'
+import { CardexFiltrosController } from './CardexFiltrosController'
 
 export const metadata = { title: 'Cardex / Livro Razão | HuginFlow' }
 
@@ -152,41 +153,21 @@ export default async function EstoqueCardexPage({ searchParams }: PageProps) {
     if (!empresaId) {
       avisoProduto = 'Empresa não identificada. A pesquisa de produto foi interrompida.'
     } else {
-      const filtroCodigo = filtroCodigosSku(skuBuscaAtiva)
-      const filtroNome = filtroNomeSku(skuBuscaAtiva)
-      const { data: exatos, error: erroExato } = filtroCodigo
-        ? await supabase
-            .from('cad_skus')
-            .select('id, codigo, nome, codigo_barras')
-            .eq('empresa_id', empresaId)
-            .or(filtroCodigo)
-            .order('codigo')
-            .limit(BUSCA_LIMITE)
-        : { data: [], error: null }
-      if (erroExato) {
-        error = { message: erroExato.message }
+      const busca = await buscarCadastroEstoque(supabase as unknown as ClienteBusca, {
+        empresaId,
+        tipo: 'sku',
+        termo: skuBuscaAtiva,
+      })
+      if (busca.error) {
+        error = { message: busca.error }
+      } else if (busca.itens.length === 1) {
+        skuResolvido = busca.itens[0] as SkuCandidato
+        skuFiltro = skuResolvido.id
+      } else if (busca.itens.length > 1) {
+        skuCandidatos = busca.itens as SkuCandidato[]
+        avisoProduto = 'Mais de um produto encontrado. Escolha o SKU para consultar o Cardex.'
       } else {
-        let lista = ordenarPorCodigo((exatos ?? []) as SkuCandidato[], skuBuscaAtiva)
-        if (lista.length === 0 && filtroNome) {
-          const { data: parciais, error: erroParcial } = await supabase
-            .from('cad_skus')
-            .select('id, codigo, nome, codigo_barras')
-            .eq('empresa_id', empresaId)
-            .ilike('nome', filtroNome)
-            .order('codigo')
-            .limit(BUSCA_LIMITE)
-          if (erroParcial) error = { message: erroParcial.message }
-          else lista = (parciais ?? []) as SkuCandidato[]
-        }
-        if (!error && lista.length === 1) {
-          skuResolvido = lista[0]
-          skuFiltro = skuResolvido.id
-        } else if (!error && lista.length > 1) {
-          skuCandidatos = lista
-          avisoProduto = 'Mais de um produto encontrado. Escolha o SKU para consultar o Cardex.'
-        } else if (!error) {
-          avisoProduto = 'Nenhum produto encontrado para esse código, código de barras ou descrição.'
-        }
+        avisoProduto = 'Nenhum produto encontrado para esse código, código de barras ou descrição.'
       }
     }
   } else if (modoAtivo === 'produto' && skuIdUrl) {
@@ -699,11 +680,7 @@ export default async function EstoqueCardexPage({ searchParams }: PageProps) {
           </div>
         </form>
         <style>{`#cardex-filtros input.cardex-data{color-scheme:dark}#cardex-filtros input.cardex-data::-webkit-calendar-picker-indicator{cursor:pointer;opacity:1;filter:invert(1)}@supports (color-scheme:dark){#cardex-filtros input.cardex-data::-webkit-calendar-picker-indicator{filter:none}}#cardex-filtros [data-invalid="1"]{border-color:#ef4444 !important}`}</style>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){var form=document.getElementById('cardex-filtros');if(!form)return;var btn=form.querySelector('[data-consultar]');function restaurar(){if(!btn)return;btn.removeAttribute('data-busy');btn.removeAttribute('aria-busy');btn.disabled=false;var spin=btn.querySelector('[data-spin]');var label=btn.querySelector('[data-label]');if(spin){spin.classList.add('hidden');spin.style.display='';}if(label)label.textContent='Consultar';}function preparar(){var checked=form.querySelector('input[name="modo"]:checked');var modo=checked?checked.value:'';form.querySelectorAll('[data-modo]').forEach(function(el){el.disabled=el.getAttribute('data-modo')!==modo;});form.querySelectorAll('[data-filtro-sku]').forEach(function(el){el.disabled=modo==='produto';});}function limparCampo(c){var el=form.querySelector('[data-criterio="'+c+'"]');var box=form.querySelector('[data-erro-for="'+c+'"]');if(el){el.removeAttribute('data-invalid');el.removeAttribute('aria-invalid');}if(box){box.textContent='';box.classList.add('hidden');}}function mostrar(c,msg){var el=form.querySelector('[data-criterio="'+c+'"]');var box=form.querySelector('[data-erro-for="'+c+'"]');if(el){el.setAttribute('data-invalid','1');el.setAttribute('aria-invalid','true');}if(box){box.textContent=msg;box.classList.remove('hidden');}return el;}function validar(){['de','ate','sku','pedido','caixa','sku_comp','local'].forEach(limparCampo);var modo=(form.querySelector('input[name="modo"]:checked')||{}).value||'produto';var dv=(form.querySelector('[name="de"]')||{}).value||'';var av=(form.querySelector('[name="ate"]')||{}).value||'';var iso=/^\\d{4}-\\d{2}-\\d{2}$/;var fields={};var obrigaData=modo==='periodo'||modo==='produto';var parOk=iso.test(dv)&&iso.test(av)&&dv<=av;if(obrigaData||((dv||av)&&!parOk)){if(!dv&&!av){var both=modo==='produto'?'Informe o produto e o período da consulta.':'Informe a data inicial e a data final.';fields.de=both;fields.ate=both;}else{if(!iso.test(dv))fields.de='Informe a data inicial.';if(!iso.test(av))fields.ate='Informe a data final.';if(!fields.de&&!fields.ate&&dv>av){fields.de='A data inicial não pode ser posterior à data final.';fields.ate='A data final não pode ser anterior à data inicial.';}}}if(modo==='produto'){var skuQ=form.querySelector('[data-criterio="sku"]');var hidden=form.querySelector('input[data-sku-hidden]');var texto=skuQ&&skuQ.value.trim();var id=hidden&&hidden.value;if(skuQ&&skuQ.getAttribute('data-buscando')==='1')return false;if(texto&&!id)fields.sku='Selecione um produto válido na lista de resultados.';else if(!texto&&!id)fields.sku='Informe o produto e o período da consulta.';}else{var comp=form.querySelector('[data-criterio="sku_comp"]');var compId=form.querySelector('input[data-sku-comp]');if(comp&&comp.getAttribute('data-buscando')==='1')return false;if(comp&&comp.value.trim()&&!(compId&&compId.value))fields.sku_comp='Selecione um produto válido na lista de resultados.';}var loc=form.querySelector('[data-criterio="local"]');var locId=form.querySelector('input[name="local_id"]');if(loc&&loc.getAttribute('data-buscando')==='1')return false;if(loc&&loc.value.trim()&&!(locId&&locId.value))fields.local='Selecione um local válido na lista de resultados.';if(modo==='pedido'&&!((form.querySelector('[name="pedido"]')||{}).value||'').trim())fields.pedido='Informe o número do pedido.';if(modo==='caixa'&&!((form.querySelector('[name="caixa"]')||{}).value||'').trim())fields.caixa='Informe o código da caixa.';var first=null;['de','ate','sku','pedido','caixa','sku_comp','local'].forEach(function(k){if(!fields[k])return;var el=mostrar(k,fields[k]);if(!first)first=el;});if(first&&first.focus)first.focus();return !first;}form.addEventListener('input',function(ev){var t=ev.target;var c=t&&t.getAttribute&&t.getAttribute('data-criterio');if(c)limparCampo(c);});form.addEventListener('change',function(ev){var t=ev.target;if(t&&t.name==='modo'){['de','ate','sku','pedido','caixa'].forEach(limparCampo);return;}var c=t&&t.getAttribute&&t.getAttribute('data-criterio');if(c)limparCampo(c);});form.addEventListener('submit',function(ev){if(btn&&btn.getAttribute('data-busy')==='1'){ev.preventDefault();return;}if(!validar()){ev.preventDefault();return;}ev.preventDefault();preparar();if(!btn){HTMLFormElement.prototype.submit.call(form);return;}btn.setAttribute('data-busy','1');btn.setAttribute('aria-busy','true');btn.disabled=true;var spin=btn.querySelector('[data-spin]');var label=btn.querySelector('[data-label]');if(spin){spin.classList.remove('hidden');spin.style.display='inline-block';}if(label)label.textContent='Consultando...';var href=location.href;var timer=setTimeout(function(){if(location.href===href)restaurar();},45000);window.addEventListener('pagehide',function(){clearTimeout(timer);},{once:true});requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(function(){try{HTMLFormElement.prototype.submit.call(form);}catch(e){clearTimeout(timer);restaurar();}},60);});});});window.addEventListener('pageshow',restaurar);})();`,
-          }}
-        />
+        <CardexFiltrosController />
         {loteFilter && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
             <span>

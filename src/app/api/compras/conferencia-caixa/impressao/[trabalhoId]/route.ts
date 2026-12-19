@@ -17,5 +17,6 @@ export async function GET(_request: Request, context: { params: Promise<{ trabal
     trabalhoId: data.trabalho_id,
     status: data.status,
     tentativa: data.tentativa_atual,
+    motivo: data.motivo_falha ?? null,
   })
 }

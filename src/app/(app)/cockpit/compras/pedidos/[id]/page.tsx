@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { History, Lock } from 'lucide-react'
+import { Lock } from 'lucide-react'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import BackTextButton from '@/components/BackTextButton'
 import { TIPO_COMPRA_LABEL, type TipoCompra } from '@/lib/compras/tipos'
@@ -11,8 +11,6 @@ import {
   pedidoTemPdf,
 } from '@/lib/compras/pedido-status'
 import { observacaoDoPedido } from '@/lib/compras/pedido-observacao'
-import { pedidoPodeNota } from '@/lib/compras/nota-status'
-import { pedidoPodeDevolver } from '@/lib/compras/devolucao-status'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
 import {
   percentual,
@@ -23,6 +21,7 @@ import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import AprovarPedidoForm from './AprovarPedidoForm'
 import PedidoPdfButton from './PedidoPdfButton'
+import ReceberAcesso, { type ModalidadeRecebimento } from '../ReceberAcesso'
 
 export const metadata = { title: 'Pedido de compra | HuginFlow' }
 
@@ -100,11 +99,10 @@ export default async function PedidoDetalhePage({
 
   const { data: configCaixa } = await supabase
     .from('com_config')
-    .select('recebimento_por_caixa, recebimento_importados')
+    .select('recebimento_por_caixa')
     .eq('empresa_id', me!.empresa_id)
     .maybeSingle()
   const porCaixa = Boolean(configCaixa?.recebimento_por_caixa)
-  const importados = Boolean(configCaixa?.recebimento_importados)
   const caixasNaoCanceladas = porCaixa
     ? await supabase
         .from('com_caixas')
@@ -138,6 +136,13 @@ export default async function PedidoDetalhePage({
       hasPermission(me, 'compras_conferencia', 'create') ||
       hasPermission(me, 'compras_conferencia', 'edit')) &&
     pedidoRecebivel(pedido.status)
+  const modalidades: ModalidadeRecebimento[] = []
+  if (podeReceber) {
+    modalidades.push({ href: `/cockpit/compras/pedidos/${pedido.id}/receber`, label: 'Recebimento direto' })
+  }
+  if (podeReceber && porCaixa) {
+    modalidades.push({ href: `/cockpit/compras/pedidos/${pedido.id}/caixas`, label: 'Recebimento por caixa' })
+  }
 
   const lead = pedido.fornecedor as { nome?: string } | { nome?: string }[] | null
   const fornecedor = Array.isArray(lead) ? lead[0]?.nome : lead?.nome
@@ -171,56 +176,15 @@ export default async function PedidoDetalhePage({
               Cancelar
             </Link>
           ) : null}
-          {podeReceber ? (
+          <ReceberAcesso modalidades={modalidades} aparencia="botao" />
+          {temRecebimento ? (
             <Link
-              href={`/cockpit/compras/pedidos/${pedido.id}/receber`}
-              className="rounded-xl bg-emerald-600/80 px-3 py-2 text-sm font-semibold text-white"
+              href={`/cockpit/compras/pedidos/${pedido.id}/historico-recebimentos`}
+              className="rounded-xl border border-[#ffffff14] px-3 py-2 text-sm text-gray-200"
             >
-              Receber
+              Consulta de recebimento
             </Link>
           ) : null}
-          {importados && pedido.codigo_fornecedor && (pedidoRecebivel(pedido.status) || pedido.status === 'recebido') ? (
-            <Link
-              href={`/cockpit/compras/importados/${pedido.id}`}
-              className="rounded-xl border border-emerald-500/40 px-3 py-2 text-sm font-semibold text-emerald-200"
-            >
-              Importados
-            </Link>
-          ) : null}
-          {(isSuper || hasPermission(me, 'compras_devolucoes', 'create')) &&
-          pedidoPodeDevolver(pedido.status) ? (
-            <Link
-              href={`/cockpit/compras/devolucoes/novo?pedido=${pedido.id}`}
-              className="rounded-xl border border-amber-500/40 px-3 py-2 text-sm font-semibold text-amber-200"
-            >
-              Devolver
-            </Link>
-          ) : null}
-          {(isSuper || hasPermission(me, 'compras_notas', 'create')) &&
-          pedidoPodeNota(pedido.status) ? (
-            <Link
-              href={`/cockpit/compras/notas/novo?pedido=${pedido.id}`}
-              className="rounded-xl border border-[#2BAADF]/40 px-3 py-2 text-sm font-semibold text-[#2BAADF]"
-            >
-              Nota
-            </Link>
-          ) : null}
-          {porCaixa && (pedidoRecebivel(pedido.status) || pedido.status === 'recebido') ? (
-            <Link
-              href={`/cockpit/compras/pedidos/${pedido.id}/caixas`}
-              className="rounded-xl bg-emerald-600/80 px-3 py-2 text-sm font-semibold text-white"
-            >
-              Caixas
-            </Link>
-          ) : null}
-          <Link
-            href={`/cockpit/compras/pedidos/${pedido.id}/historico-recebimentos`}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#ffffff14] px-3 py-2 text-sm text-gray-200"
-          >
-            <History className="h-4 w-4" />
-            Histórico de recebimentos
-            {recebimentosError ? null : ` (${recebimentosCount || 0})`}
-          </Link>
           {pedidoTemPdf(pedido.status) && !itensError ? (
             <PedidoPdfButton
               pedido={{

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { montarAlocacao, type LeituraAlocacao } from '@/app/(app)/cockpit/compras/pedidos/[id]/consulta-recebimento'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
 import { hasPermission } from '@/utils/permissions'
@@ -66,6 +67,12 @@ function paginaSolicitada(url: string) {
   return page
 }
 
+function termoFiltro(url: string, nome: string) {
+  const bruto = new URL(url).searchParams.get(nome)?.trim() || ''
+  if (!bruto) return ''
+  return bruto.slice(0, 80).replace(/[%_,().:\\]/g, '')
+}
+
 function blocos<T>(itens: T[], tamanho: number) {
   const saida: T[][] = []
   for (let i = 0; i < itens.length; i += tamanho) saida.push(itens.slice(i, i + tamanho))
@@ -124,6 +131,113 @@ async function buscarLinhas(supabase: Supabase, empresaId: string, pedidoId: str
   return { linhas }
 }
 
+type LeituraLinha = {
+  id: string
+  recebimento_id: string
+  pedido_item_id: string | null
+  quantidade_recebida: number | string | null
+  quantidade_revertida?: number | string | null
+  caixa_id: string | null
+}
+
+async function buscarLeituras(supabase: Supabase, empresaId: string, pedidoId: string, recebimentoIds: string[]) {
+  const linhas: LeituraLinha[] = []
+  for (const ids of blocos(recebimentoIds, LOTE_IN)) {
+    let offset = 0
+    for (let pagina = 0; pagina < MAX_PAGINAS; pagina += 1) {
+      const { data, error } = await supabase
+        .from('com_importado_leituras')
+        .select('id, recebimento_id, pedido_item_id, quantidade_recebida, quantidade_revertida, caixa_id')
+        .eq('empresa_id', empresaId)
+        .eq('pedido_id', pedidoId)
+        .in('recebimento_id', ids)
+        .not('quantidade_recebida', 'is', null)
+        .order('id', { ascending: true })
+        .range(offset, offset + LOTE - 1)
+      if (error) return { error, linhas: [] as LeituraLinha[] }
+      const lote = (data || []) as LeituraLinha[]
+      linhas.push(...lote)
+      if (lote.length < LOTE) break
+      offset += LOTE
+      if (pagina === MAX_PAGINAS - 1) return { error: { message: 'limite' }, linhas: [] as LeituraLinha[] }
+    }
+  }
+  return { error: null, linhas }
+}
+
+function caixaCombina(caixas: CaixaRef[] | null, termo: string) {
+  if (!termo) return true
+  const alvo = termo.toLocaleLowerCase('pt-BR')
+  return (caixas || []).some((caixa) => (caixa.codigo || '').toLocaleLowerCase('pt-BR').includes(alvo))
+}
+
+function skuCombina(linha: { sku_codigo: string | null; descricao: string | null }, termo: string) {
+  if (!termo) return true
+  const alvo = termo.toLocaleLowerCase('pt-BR')
+  return (
+    (linha.sku_codigo || '').toLocaleLowerCase('pt-BR').includes(alvo) ||
+    (linha.descricao || '').toLocaleLowerCase('pt-BR').includes(alvo)
+  )
+}
+
+async function idsDoPedido(
+  supabase: Supabase,
+  empresaId: string,
+  pedidoId: string,
+  sku: string,
+  caixa: string,
+) {
+  const ids: string[] = []
+  const vistos = new Set<string>()
+  let offset = 0
+  for (let pagina = 0; pagina < MAX_PAGINAS; pagina += 1) {
+    let consulta = supabase
+      .from('com_vw_pedido_historico_recebimentos')
+      .select('recebimento_id, sku_codigo, descricao, caixas, efetivado_em')
+      .eq('empresa_id', empresaId)
+      .eq('pedido_id', pedidoId)
+      .order('efetivado_em', { ascending: false })
+      .order('recebimento_id', { ascending: false })
+    if (sku) consulta = consulta.or(`sku_codigo.ilike.%${sku}%,descricao.ilike.%${sku}%`)
+    const { data, error } = await consulta.range(offset, offset + LOTE - 1)
+    if (error) return { error }
+    const lote = (data || []) as Array<{
+      recebimento_id: string
+      sku_codigo: string | null
+      descricao: string | null
+      caixas: CaixaRef[] | null
+    }>
+    for (const linha of lote) {
+      if (!skuCombina(linha, sku) || !caixaCombina(linha.caixas, caixa)) continue
+      if (vistos.has(linha.recebimento_id)) continue
+      vistos.add(linha.recebimento_id)
+      ids.push(linha.recebimento_id)
+    }
+    if (lote.length < LOTE) return { ids }
+    offset += LOTE
+  }
+  return { error: { message: 'limite' } }
+}
+
+function alocacaoDoItem(
+  item: Linha,
+  leiturasPorItem: Map<string, LeituraAlocacao[]>,
+  caixa: string,
+) {
+  const alocacao = montarAlocacao({
+    caixas: item.caixas,
+    quantidadeEvento: Number(item.quantidade_evento),
+    leituras: leiturasPorItem.get(`${item.recebimento_id}:${item.pedido_item_id}`) || [],
+    leiturasIndisponiveis: false,
+  })
+  if (!caixa || alocacao.tipo !== 'por_leitura') return alocacao
+  const alvo = caixa.toLocaleLowerCase('pt-BR')
+  const partes = alocacao.partes.filter((parte) =>
+    (parte.caixaCodigo || '').toLocaleLowerCase('pt-BR').includes(alvo),
+  )
+  return { ...alocacao, partes }
+}
+
 /** Página de eventos de recebimento. A empresa vem da sessão. */
 export async function GET(
   request: Request,
@@ -154,36 +268,119 @@ export async function GET(
     return NextResponse.json({ error: 'Pedido não encontrado nesta empresa.' }, { status: 404 })
   }
 
-  const { data: eventos, error: eventosError, count } = await supabase
-    .from('com_recebimentos')
-    .select('id, created_at, observacao', { count: 'exact' })
-    .eq('empresa_id', me.empresa_id)
-    .eq('pedido_id', pedidoId)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .range(from, to)
+  const sku = termoFiltro(request.url, 'sku')
+  const caixa = termoFiltro(request.url, 'caixa')
+  const filtrado = Boolean(sku || caixa)
 
-  if (eventosError) {
-    return NextResponse.json(
-      { error: 'Não foi possível carregar o histórico de recebimentos.' },
-      { status: 500 },
-    )
+  let ids: string[] = []
+  let total = 0
+  let eventosCabeca: Array<{ id: string; created_at: string; observacao: string | null }> = []
+
+  if (filtrado) {
+    const encontrados = await idsDoPedido(supabase, me.empresa_id, pedidoId, sku, caixa)
+    if (encontrados.error) {
+      return NextResponse.json(
+        { error: 'Não foi possível filtrar os recebimentos deste pedido.' },
+        { status: 500 },
+      )
+    }
+    total = encontrados.ids?.length || 0
+    ids = (encontrados.ids || []).slice(from, to + 1)
+    if (ids.length) {
+      const { data, error } = await supabase
+        .from('com_recebimentos')
+        .select('id, created_at, observacao')
+        .eq('empresa_id', me.empresa_id)
+        .eq('pedido_id', pedidoId)
+        .in('id', ids)
+      if (error) {
+        return NextResponse.json(
+          { error: 'Não foi possível carregar o histórico de recebimentos.' },
+          { status: 500 },
+        )
+      }
+      const porId = new Map((data || []).map((evento) => [evento.id, evento]))
+      eventosCabeca = ids.flatMap((id) => {
+        const evento = porId.get(id)
+        return evento ? [evento] : []
+      })
+    }
+  } else {
+    const { data: eventos, error: eventosError, count } = await supabase
+      .from('com_recebimentos')
+      .select('id, created_at, observacao', { count: 'exact' })
+      .eq('empresa_id', me.empresa_id)
+      .eq('pedido_id', pedidoId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to)
+
+    if (eventosError) {
+      return NextResponse.json(
+        { error: 'Não foi possível carregar o histórico de recebimentos.' },
+        { status: 500 },
+      )
+    }
+    eventosCabeca = eventos || []
+    ids = eventosCabeca.map((evento) => evento.id)
+    total = count || 0
   }
 
-  const ids = (eventos || []).map((evento) => evento.id)
   if (!ids.length) {
-    return NextResponse.json({ page, pageSize: PAGE_SIZE, total: count || 0, eventos: [] })
+    return NextResponse.json({ page, pageSize: PAGE_SIZE, total, eventos: [] })
   }
 
-  const [contagem, leitura] = await Promise.all([
+  const [contagem, leitura, fisicas] = await Promise.all([
     contarItens(supabase, me.empresa_id, ids),
     buscarLinhas(supabase, me.empresa_id, pedidoId, ids),
+    buscarLeituras(supabase, me.empresa_id, pedidoId, ids),
   ])
-  if (contagem.error || leitura.error) {
+  if (contagem.error || leitura.error || fisicas.error) {
     return NextResponse.json(
       { error: 'Não foi possível carregar os itens do histórico de recebimentos.' },
       { status: 500 },
     )
+  }
+
+  const caixaIds = [
+    ...new Set(
+      [
+        ...leitura.linhas.flatMap((linha) => (linha.caixas || []).map((caixaItem) => caixaItem.id || '')),
+        ...fisicas.linhas.map((linha) => linha.caixa_id || ''),
+      ].filter(Boolean),
+    ),
+  ]
+  const caixasStatus = new Map<string, { codigo: string | null; status: string | null }>()
+  if (caixaIds.length) {
+    const { data, error } = await supabase
+      .from('com_caixas')
+      .select('id, codigo, status')
+      .eq('empresa_id', me.empresa_id)
+      .eq('pedido_id', pedidoId)
+      .in('id', caixaIds.slice(0, LOTE_IN))
+    if (!error) {
+      for (const caixaItem of data || []) {
+        caixasStatus.set(caixaItem.id, { codigo: caixaItem.codigo, status: caixaItem.status })
+      }
+    }
+  }
+
+  const leiturasPorItem = new Map<string, LeituraAlocacao[]>()
+  for (const leituraFisica of fisicas.linhas) {
+    if (!leituraFisica.pedido_item_id || leituraFisica.quantidade_recebida == null) continue
+    const liquida = Number(leituraFisica.quantidade_recebida) - Number(leituraFisica.quantidade_revertida || 0)
+    if (!(liquida > 0.0000001)) continue
+    const chave = `${leituraFisica.recebimento_id}:${leituraFisica.pedido_item_id}`
+    const lista = leiturasPorItem.get(chave) || []
+    const vinculo = leituraFisica.caixa_id ? caixasStatus.get(leituraFisica.caixa_id) : undefined
+    lista.push({
+      id: leituraFisica.id,
+      caixaId: leituraFisica.caixa_id,
+      caixaCodigo: vinculo?.codigo || null,
+      caixaStatus: vinculo?.status || null,
+      quantidade: liquida,
+    })
+    leiturasPorItem.set(chave, lista)
   }
 
   const porEvento = new Map<string, Linha[]>()
@@ -193,13 +390,24 @@ export async function GET(
     porEvento.set(linha.recebimento_id, lista)
   }
 
-  const resposta = (eventos || []).map((evento) => {
+  const { data: revertidos } = await supabase
+    .from('com_recebimento_itens')
+    .select('id, quantidade, quantidade_revertida')
+    .eq('empresa_id', me.empresa_id)
+    .in('recebimento_id', ids)
+  const liquidoPorItem = new Map(
+    (revertidos || []).map((item) => [item.id, Number(item.quantidade) - Number(item.quantidade_revertida)]),
+  )
+
+  const resposta = eventosCabeca.map((evento) => {
     const esperados = contagem.contagem.get(evento.id) || 0
-    const itens = (porEvento.get(evento.id) || []).sort((a, b) =>
-      (a.sku_codigo || '').localeCompare(b.sku_codigo || '', 'pt-BR'),
-    )
-    const completo = itens.length === esperados
-    if (!completo || !itens.length) {
+    const carregados = porEvento.get(evento.id) || []
+    const itensBrutos = carregados
+      .filter((item) => skuCombina(item, sku) && caixaCombina(item.caixas, caixa))
+      .sort((a, b) => (a.sku_codigo || '').localeCompare(b.sku_codigo || '', 'pt-BR'))
+    const itens = itensBrutos.filter((item) => (liquidoPorItem.get(item.recebimento_item_id) ?? Number(item.quantidade_evento)) > 0.0000001)
+    const completo = carregados.length === esperados
+    if (!completo) {
       return {
         recebimentoId: evento.id,
         efetivadoEm: evento.created_at,
@@ -208,15 +416,16 @@ export async function GET(
         caixas: [],
         quantidades: [],
         itens: [],
-        indisponivel: !completo,
+        indisponivel: true,
       }
     }
+    if (!itens.length) return null
     const cabeca = itens[0]
     const quantidades = new Map<string, number>()
     const caixas = new Map<string, string>()
     for (const item of itens) {
       const unidade = item.unidade || '—'
-      quantidades.set(unidade, (quantidades.get(unidade) || 0) + Number(item.quantidade_evento))
+      quantidades.set(unidade, (quantidades.get(unidade) || 0) + Number(liquidoPorItem.get(item.recebimento_item_id) ?? item.quantidade_evento))
       for (const caixa of item.caixas || []) {
         if (caixa.id && caixa.codigo) caixas.set(caixa.id, caixa.codigo)
       }
@@ -236,13 +445,18 @@ export async function GET(
         descricao: item.descricao,
         unidade: item.unidade,
         quantidadePedidoAtual: item.quantidade_pedido_atual,
-        quantidadeEvento: item.quantidade_evento,
+        quantidadeEvento: liquidoPorItem.get(item.recebimento_item_id) ?? item.quantidade_evento,
         quantidadeAcumulada: item.quantidade_acumulada,
         quantidadePendenteApos: item.quantidade_pendente_apos,
         quantidadeFisica: item.quantidade_fisica,
         divergenciaQuantidade: item.divergencia_quantidade,
         divergenciaPreco: item.divergencia_preco,
-        caixas: (item.caixas || []).map((caixa) => caixa.codigo).filter(Boolean),
+        caixas: (item.caixas || []).map((caixaItem) => ({
+          id: caixaItem.id || null,
+          codigo: caixaItem.codigo || null,
+          status: caixaItem.id ? caixasStatus.get(caixaItem.id)?.status || null : null,
+        })),
+        alocacao: alocacaoDoItem(item, leiturasPorItem, caixa),
         destinos: (item.destinos || []).map((destino) => ({
           local_id: destino.local_id ?? null,
           nome: destino.nome ?? null,
@@ -256,5 +470,5 @@ export async function GET(
     }
   })
 
-  return NextResponse.json({ page, pageSize: PAGE_SIZE, total: count || 0, eventos: resposta })
+  return NextResponse.json({ page, pageSize: PAGE_SIZE, total, eventos: resposta.filter((evento) => evento != null) })
 }

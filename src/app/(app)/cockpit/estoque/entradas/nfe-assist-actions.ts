@@ -267,6 +267,7 @@ export async function previewNfeLinhasAction(input: {
       numero_lote: ov?.numero_lote?.trim() || it.numero_lote || null,
       data_validade: ov?.data_validade?.trim() || it.data_validade || null,
       data_fabricacao: ov?.data_fabricacao?.trim() || it.data_fabricacao || null,
+      numero_serie: it.n_serie || null,
     }
   })
 
@@ -280,7 +281,9 @@ export async function previewNfeLinhasAction(input: {
     itens,
   }
 
-  const supabase = await createClient()
+  // Mesmo cliente da gravação assistida (gate canEntrada). A revalidação precisa
+  // enxergar o SKU/de-para recém-gravados; o RLS de cad_skus exige skus.view.
+  const supabase = await dbEntradaXml()
   const validacao = await validarLoteEntrada(params, supabase)
 
   return { parsed, validacao }
@@ -348,7 +351,7 @@ export async function vincularDeparaNfeAction(input: {
 
   const { data: existingDepara } = await supabase
     .from('cad_sku_depara')
-    .select('id, sku_id')
+    .select('id, sku_id, ativo')
     .eq('empresa_id', me.empresa_id)
     .eq('pessoa_id', input.pessoa_id)
     .eq('codigo_parceiro', codigo)
@@ -356,6 +359,21 @@ export async function vincularDeparaNfeAction(input: {
 
   if (existingDepara) {
     if (existingDepara.sku_id === input.sku_id) {
+      if (existingDepara.ativo === false) {
+        const { error: reativarErr } = await supabase
+          .from('cad_sku_depara')
+          .update({
+            ativo: true,
+            observacao: input.descricao_parceiro
+              ? `NF-e: ${input.descricao_parceiro}`.slice(0, 240)
+              : 'Reativado na entrada por XML NF-e',
+            updated_at: now,
+          })
+          .eq('id', existingDepara.id)
+          .eq('empresa_id', me.empresa_id)
+        if (reativarErr) return { error: reativarErr.message }
+        revalidatePath('/cockpit/cadastros/sku-depara')
+      }
       return { sku }
     }
     const { error: updErr } = await supabase
@@ -369,6 +387,7 @@ export async function vincularDeparaNfeAction(input: {
         updated_at: now,
       })
       .eq('id', existingDepara.id)
+      .eq('empresa_id', me.empresa_id)
     if (updErr) return { error: updErr.message }
     revalidatePath('/cockpit/cadastros/sku-depara')
     return { sku }
@@ -397,7 +416,11 @@ export async function vincularDeparaNfeAction(input: {
   return { sku }
 }
 
-/** Cria SKU novo (dados do XML) + de-para + conversão UM se necessário. */
+/**
+ * Cria SKU + de-para + conversão de UM numa única transação (RPC est_criar_sku_depara_nfe).
+ * Código informado pelo operador é gravado como digitado: o sufixo automático (-2, -3)
+ * existia só neste fluxo e foi removido. O cadastro completo de SKU não usa esse sufixo.
+ */
 export async function criarSkuFromNfeAction(input: {
   pessoa_id: string
   codigo_parceiro: string
@@ -415,10 +438,10 @@ export async function criarSkuFromNfeAction(input: {
   if (!canEntrada(me) || !me?.empresa_id) return { error: 'Sem permissão.' }
 
   const uOrigem = input.unidade_origem.trim().toUpperCase() || 'UN'
-  const uEstoque = input.unidade_estoque.trim().toUpperCase() || uOrigem
-  if (!uEstoque) return { error: 'Confirme a unidade de estoque.' }
+  const uEstoqueInformada = input.unidade_estoque.trim().toUpperCase() || uOrigem
+  if (!uEstoqueInformada) return { error: 'Confirme a unidade de estoque.' }
 
-  if (uOrigem !== uEstoque) {
+  if (uOrigem !== uEstoqueInformada) {
     const fator = Number(input.fator_conversao)
     if (!Number.isFinite(fator) || fator <= 0) {
       return { error: 'Informe o fator de conversão (UM da NF-e → UM de estoque).' }
@@ -428,91 +451,56 @@ export async function criarSkuFromNfeAction(input: {
   const nome = (input.descricao_parceiro || input.codigo_parceiro).trim()
   if (!nome) return { error: 'Descrição do item ausente.' }
 
-  const codigoSku =
-    (input.codigo_sku || input.codigo_parceiro || '').trim().slice(0, 60) ||
-    `NFE-${Date.now().toString(36).toUpperCase()}`
-
-  const supabase = await dbEntradaXml()
-  const now = new Date().toISOString()
-
-  const { data: pessoa } = await supabase
-    .from('crm_leads')
-    .select('id')
-    .eq('empresa_id', me.empresa_id)
-    .eq('id', input.pessoa_id)
-    .maybeSingle()
-  if (!pessoa) return { error: 'Fornecedor inválido para esta empresa.' }
-
-  // código único — se colidir, sufixa
-  let codigoFinal = codigoSku
-  for (let i = 0; i < 5; i++) {
-    const { data: exists } = await supabase
-      .from('cad_skus')
-      .select('id')
-      .eq('empresa_id', me.empresa_id)
-      .eq('codigo', codigoFinal)
-      .maybeSingle()
-    if (!exists) break
-    codigoFinal = `${codigoSku}-${i + 2}`.slice(0, 60)
+  const codigoInformado = (input.codigo_sku || '').trim()
+  const codigoSku = (codigoInformado || input.codigo_parceiro || '').trim().slice(0, 60)
+  if (!codigoSku) return { error: 'Informe o código do SKU.' }
+  if (codigoInformado && codigoInformado !== codigoSku) {
+    return { error: 'O código do SKU pode ter no máximo 60 caracteres.' }
   }
+
+  const codigoParceiro = input.codigo_parceiro.trim()
+  if (!codigoParceiro) return { error: 'Código do fornecedor ausente.' }
+  if (!input.pessoa_id) return { error: 'Fornecedor ausente.' }
 
   const allowedUm = new Set(SKU_UNIDADES as readonly string[])
-  const umEstoque = allowedUm.has(uEstoque) || uEstoque.length <= 10 ? uEstoque : 'UN'
+  const umEstoque = allowedUm.has(uEstoqueInformada) || uEstoqueInformada.length <= 10 ? uEstoqueInformada : 'UN'
   const umCompra = allowedUm.has(uOrigem) || uOrigem.length <= 10 ? uOrigem : umEstoque
+  const fator =
+    uOrigem !== umEstoque && Number.isFinite(Number(input.fator_conversao))
+      ? Number(input.fator_conversao)
+      : null
+  const custo =
+    input.valor_unitario != null && Number.isFinite(Number(input.valor_unitario))
+      ? Number(input.valor_unitario)
+      : null
 
-  const { data: sku, error: skuErr } = await supabase
-    .from('cad_skus')
-    .insert([
-      {
-        empresa_id: me.empresa_id,
-        codigo: codigoFinal,
-        nome: nome.slice(0, 200),
-        nome_fiscal: nome.slice(0, 200),
-        tipo: 'produto',
-        natureza: 'fisico',
-        codigo_barras: input.codigo_barras || null,
-        unidade_venda: umEstoque,
-        unidade_compra: umCompra,
-        unidade_estoque: umEstoque,
-        preco_custo: input.valor_unitario != null ? Number(input.valor_unitario) : null,
-        controla_estoque: true,
-        ncm: input.ncm || null,
-        cest: input.cest || null,
-        fornecedor_padrao_id: input.pessoa_id,
-        ativo: true,
-        updated_at: now,
-      },
-    ])
-    .select('id, codigo, nome, unidade_estoque')
-    .single()
-
-  if (skuErr) return { error: skuErr.message }
-
-  if (uOrigem !== umEstoque) {
-    const fator = Number(input.fator_conversao)
-    await supabase.from('cad_sku_unidade_conversao').insert([
-      {
-        empresa_id: me.empresa_id,
-        sku_id: sku.id,
-        unidade_origem: uOrigem,
-        unidade_destino: umEstoque,
-        fator_conversao: fator,
-        updated_at: now,
-      },
-    ])
-  }
-
-  const depara = await vincularDeparaNfeAction({
-    pessoa_id: input.pessoa_id,
-    codigo_parceiro: input.codigo_parceiro,
-    sku_id: sku.id,
-    descricao_parceiro: input.descricao_parceiro,
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('est_criar_sku_depara_nfe', {
+    p_pessoa_id: input.pessoa_id,
+    p_codigo_parceiro: codigoParceiro,
+    p_descricao: nome.slice(0, 200),
+    p_unidade_origem: umCompra,
+    p_unidade_estoque: umEstoque,
+    p_fator: fator,
+    p_ncm: input.ncm?.trim() || null,
+    p_cest: input.cest?.trim() || null,
+    p_codigo_barras: input.codigo_barras?.trim() || null,
+    p_valor_unitario: custo,
+    p_codigo_sku: codigoSku,
   })
 
-  if ('error' in depara && depara.error) {
-    return { error: `SKU criado, mas de-para falhou: ${depara.error}`, sku }
+  if (error) return { error: error.message }
+
+  const body = (data ?? {}) as {
+    ok?: boolean
+    error?: string
+    sku?: { id: string; codigo: string; nome: string; unidade_estoque: string }
+  }
+  if (!body.ok || !body.sku?.id) {
+    return { error: body.error || 'Não foi possível criar o SKU.' }
   }
 
   revalidatePath('/cockpit/cadastros/skus')
-  return { sku }
+  revalidatePath('/cockpit/cadastros/sku-depara')
+  return { sku: body.sku }
 }

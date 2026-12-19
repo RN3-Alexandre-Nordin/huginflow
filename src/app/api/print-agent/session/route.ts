@@ -9,6 +9,11 @@ import {
   podeOperarImpressao,
   type PerfilImpressao,
 } from '@/app/(app)/cockpit/print-session-actions'
+import {
+  avaliarDisponibilidadeImpressao,
+  avaliarSessaoPersistida,
+  impressoraEnvioBloqueado,
+} from '@/lib/print-agent/disponibilidade'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +48,7 @@ export async function GET() {
     const [estacoes, credenciais, impressoras, reservas, autorizacoes, trocasAbertasEmpresa, listaAdmin, ultimaTroca, ultima, config] = await Promise.all([
       db
         .from('zpa_estacoes')
-        .select('id, codigo, nome')
+        .select('id, codigo, nome, ativo, revogada_em, ultimo_heartbeat_em')
         .eq('empresa_id', empresaId)
         .eq('ativo', true)
         .is('revogada_em', null)
@@ -87,7 +92,7 @@ export async function GET() {
         .limit(1),
       db
         .from('zpa_sessoes')
-        .select('id, status, estacao_id, impressora_id, impressora_classe, reserva_ate, identidade_fisica_ok')
+        .select('id, status, estacao_id, impressora_id, impressora_classe, reserva_ate, identidade_fisica_ok, lease_renovado_em')
         .eq('empresa_id', empresaId)
         .eq('operador_usuario_id', perfil.id)
         .order('iniciada_em', { ascending: false })
@@ -119,6 +124,32 @@ export async function GET() {
     }
     const ultimaLinha = ultima.data?.[0] ?? null
     const ultimaTrocaLinha = ultimaTroca.data?.[0] ?? null
+    const estacaoSessao = (estacoes.data ?? []).find((row) => row.id === sessao?.estacao_id) ?? null
+    const impressoraSessao = (impressoras.data ?? []).find((row) => row.id === sessao?.impressora_id) ?? null
+    const disponibilidade = avaliarDisponibilidadeImpressao({
+      sessao: sessao
+        ? {
+            status: sessao.status,
+            reservaAte: sessao.reserva_ate,
+            identidadeFisicaOk: sessao.identidade_fisica_ok === true,
+            leaseRenovadoEm:
+              ultimaLinha?.id === sessao.id ? ((ultimaLinha.lease_renovado_em as string | null) ?? null) : null,
+          }
+        : null,
+      ultimaSituacao: (ultimaLinha?.status as string | null) ?? null,
+      ultimoHeartbeatEm: (estacaoSessao?.ultimo_heartbeat_em as string | null) ?? null,
+      estacaoAtiva: estacaoSessao?.ativo === true,
+      estacaoRevogadaEm: (estacaoSessao?.revogada_em as string | null) ?? null,
+      credencialAtiva: sessao ? comCredencial.has(sessao.estacao_id) : false,
+      impressoraAtiva: Boolean(impressoraSessao),
+      impressoraBloqueada: impressoraEnvioBloqueado(impressoraSessao),
+      impressoraAutorizada: sessao
+        ? (autorizadas.get(sessao.impressora_id) ?? []).includes(sessao.estacao_id)
+        : false,
+      trocaAberta: Boolean(trocaAbertaLinha),
+      trocaEstado: (trocaAbertaLinha?.estado as string | null) ?? null,
+      trocaMotivo: (trocaAbertaLinha?.motivo as string | null) ?? null,
+    })
 
     return json({
       politica: politicaSessaoEmpresa(config.data?.inatividade_operador_minutos as number | null | undefined),
@@ -164,8 +195,9 @@ export async function GET() {
           selecionavel: impressoraOperacional({ ativo: true, bloqueada, classe, reservadaPorOutro }) && estacoesAutorizadas.length > 0,
         }
       }),
-      identidadeFisicaVerificada: false,
-      impressaoDisponivel: false,
+      disponibilidade,
+      identidadeFisicaVerificada: disponibilidade.identidadeFisicaAtual,
+      impressaoDisponivel: disponibilidade.impressaoDisponivel,
     })
   } catch {
     return json({ erro: 'indisponivel' }, 503)
@@ -181,7 +213,13 @@ export async function POST() {
     const atual = await sessaoAtual(db, perfil as PerfilSessao)
     if (!atual) return json({ erro: 'sessao_expirada', sessao: null }, 409)
     const sessao = await renovarSessao(db, perfil as PerfilSessao, atual.id)
-    return json({ sessao, identidadeFisicaVerificada: false, impressaoDisponivel: false })
+    const disponibilidade = await avaliarSessaoPersistida(db, perfil.empresa_id as string, sessao, 'ativa')
+    return json({
+      sessao,
+      disponibilidade,
+      identidadeFisicaVerificada: disponibilidade.identidadeFisicaAtual,
+      impressaoDisponivel: disponibilidade.impressaoDisponivel,
+    })
   } catch (error) {
     const codigo = codigoErroSessao(error as { message?: string })
     if (codigo === 'sessao_expirada' || codigo === 'sessao_nao_renovavel' || codigo === 'operador_inativo') {

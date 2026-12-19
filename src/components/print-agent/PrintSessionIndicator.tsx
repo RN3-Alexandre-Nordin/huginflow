@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Printer } from 'lucide-react'
+import { Printer, X } from 'lucide-react'
 import SearchableSelect from '@/components/SearchableSelect'
 import { useVisibleInterval } from '@/hooks/useVisibleInterval'
 import { logout } from '@/app/actions'
@@ -14,6 +14,13 @@ import {
   deveEncerrarPorInatividade,
   POLITICA_SESSAO_OPERACIONAL,
 } from '@/app/(app)/cockpit/print-session-actions'
+import {
+  deveFecharPainelConexao,
+  mensagemListaImpressoras,
+  textoIdentidadeFisica,
+  type DisponibilidadeImpressao,
+} from '@/lib/print-agent/disponibilidade'
+import { mensagemEtiqueta } from '@/lib/compras/etiqueta-consulta'
 
 const RENOVACAO_MS = 40_000
 
@@ -69,6 +76,7 @@ type Painel = {
   ultimaTroca: { estado: string; motivo: string | null } | null
   trabalhosBloqueados: boolean
   trocasAbertas: TrocaAdmin[]
+  disponibilidade?: DisponibilidadeImpressao
 }
 
 type Fase = 'sem_sessao' | 'aberta' | 'expirada' | 'encerrada'
@@ -95,11 +103,6 @@ function faseDe(painel: Painel | null): Fase {
   return 'sem_sessao'
 }
 
-function conexaoFisica(painel: Painel | null): 'desconectada' | 'conectando' | 'identidade_validada' {
-  if (painel?.sessao?.identidade_fisica_ok) return 'identidade_validada'
-  if (painel?.trocaAberta?.estado === 'em_conexao' || painel?.trocaAberta?.estado === 'solicitada') return 'conectando'
-  return 'desconectada'
-}
 
 export default function PrintSessionIndicator() {
   const [aberto, setAberto] = useState(false)
@@ -113,6 +116,8 @@ export default function PrintSessionIndicator() {
   const atividade = useRef(Date.now())
   const logoffDisparado = useRef(false)
   const emVoo = useRef(false)
+  const acompanhamento = useRef<{ sessaoId: string } | null>(null)
+  const ultimaRenovacao = useRef(0)
   const painelRef = useRef<Painel | null>(null)
   const raizRef = useRef<HTMLDivElement>(null)
   painelRef.current = painel
@@ -130,6 +135,17 @@ export default function PrintSessionIndicator() {
     setPainel(dados)
     setComunicacao(true)
     setMotivoComunicacao(dados.erroSessao ?? '')
+    if (
+      deveFecharPainelConexao({
+        acompanhando: Boolean(acompanhamento.current),
+        impressaoDisponivel: dados.disponibilidade?.impressaoDisponivel === true,
+        sessaoId: dados.sessao?.id ?? null,
+        sessaoAlvo: acompanhamento.current?.sessaoId ?? null,
+      })
+    ) {
+      acompanhamento.current = null
+      setAberto(false)
+    }
     if (dados.sessao) {
       setEstacaoId(dados.sessao.estacao_id)
       setImpressoraId(dados.sessao.impressora_id)
@@ -160,20 +176,25 @@ export default function PrintSessionIndicator() {
     }
   }, [consultar, dispararLogoffPorInatividade])
 
-  const renovar = useCallback(async () => {
+  const ciclo = useCallback(async () => {
     if (document.visibilityState !== 'visible') return
-    const atual = painelRef.current
-    if (!atual?.permissoes.edit || !atual.sessao) return
-    const limite = painelRef.current?.politica?.inatividadeMs ?? POLITICA_SESSAO_OPERACIONAL.inatividadeMs
-    if (deveEncerrarPorInatividade({ agora: Date.now(), ultimaAtividade: atividade.current, inatividadeMs: limite })) {
-      dispararLogoffPorInatividade()
-      return
-    }
     if (emVoo.current) return
     emVoo.current = true
     try {
       const consulta = await consultar()
-      if (!consulta?.sessao || consulta.sessao.status !== 'ativa') return
+      const sessaoAtiva = consulta?.sessao?.status === 'ativa'
+      if (!consulta?.permissoes.edit || !sessaoAtiva) return
+      if (ultimaRenovacao.current === 0) {
+        ultimaRenovacao.current = Date.now()
+        return
+      }
+      if (Date.now() - ultimaRenovacao.current < RENOVACAO_MS) return
+      const limite = painelRef.current?.politica?.inatividadeMs ?? POLITICA_SESSAO_OPERACIONAL.inatividadeMs
+      if (deveEncerrarPorInatividade({ agora: Date.now(), ultimaAtividade: atividade.current, inatividadeMs: limite })) {
+        dispararLogoffPorInatividade()
+        return
+      }
+      ultimaRenovacao.current = Date.now()
       const resposta = await fetch('/api/print-agent/session', { method: 'POST', cache: 'no-store' })
       if (!resposta.ok) {
         if (resposta.status === 409) {
@@ -187,10 +208,7 @@ export default function PrintSessionIndicator() {
         }
         return
       }
-      const dados = (await resposta.json()) as { sessao: Sessao }
-      setPainel((prev) => (prev ? { ...prev, sessao: dados.sessao, ultimaSituacao: 'ativa' } : prev))
-      setComunicacao(true)
-      setMotivoComunicacao('')
+      await consultar()
     } catch {
       setComunicacao(false)
       setMotivoComunicacao('A renovação não foi confirmada.')
@@ -199,12 +217,12 @@ export default function PrintSessionIndicator() {
     }
   }, [consultar, dispararLogoffPorInatividade])
 
-  useVisibleInterval(renovar, RENOVACAO_MS, Boolean(painel?.sessao && painel.permissoes.edit))
   useVisibleInterval(() => {
-    void consultar().catch(() => setComunicacao(false))
-  }, 5000, Boolean(painel?.trocaAberta))
+    void ciclo()
+  }, 5000, Boolean(painel?.sessao || painel?.trocaAberta))
 
   const recolher = useCallback(() => {
+    acompanhamento.current = null
     setAberto(false)
   }, [])
 
@@ -229,9 +247,11 @@ export default function PrintSessionIndicator() {
   }, [aberto, recolher])
 
   const fase = faseDe(painel)
-  const rotulo =
-    !comunicacao && !painel
-      ? 'Impressão sem comunicação'
+  const disponibilidade = painel?.disponibilidade
+  const rotulo = !comunicacao
+    ? 'Impressão sem comunicação'
+    : disponibilidade?.rotulo
+      ? disponibilidade.rotulo
       : fase === 'aberta'
         ? 'Sessão de impressão'
         : fase === 'expirada'
@@ -239,7 +259,6 @@ export default function PrintSessionIndicator() {
           : fase === 'encerrada'
             ? 'Sessão encerrada'
             : 'Sem sessão de impressão'
-  const fisica = conexaoFisica(painel)
   const estacao = painel?.estacoes.find((item) => item.id === painel.sessao?.estacao_id)
   const impressora = painel?.impressoras.find((item) => item.id === painel.sessao?.impressora_id)
   const estacaoTravada = painel?.sessao?.estacao_id ?? ''
@@ -248,6 +267,16 @@ export default function PrintSessionIndicator() {
     if (item.id === painel?.sessao?.impressora_id) return false
     const estacao = estacaoTravada || estacaoId
     return Boolean(estacao) && item.estacoesAutorizadas.includes(estacao)
+  })
+  const autorizadasNaEstacao = (painel?.impressoras ?? []).filter((item) => {
+    const estacao = estacaoTravada || estacaoId
+    return Boolean(estacao) && item.estacoesAutorizadas.includes(estacao)
+  })
+  const avisoImpressoras = mensagemListaImpressoras({
+    estacaoSelecionada: Boolean(estacaoTravada || estacaoId),
+    selecionaveis: impressorasSelecionaveis.length,
+    autorizadasIds: autorizadasNaEstacao.map((item) => item.id),
+    atualId: painel?.sessao?.impressora_id ?? null,
   })
   const indisponiveis = (painel?.impressoras ?? []).filter((item) => {
     const estacao = estacaoTravada || estacaoId
@@ -268,6 +297,8 @@ export default function PrintSessionIndicator() {
         await consultar()
         return
       }
+      acompanhamento.current = { sessaoId: resultado.sessao.id }
+      ultimaRenovacao.current = Date.now()
       await consultar()
       return
     }
@@ -309,21 +340,28 @@ export default function PrintSessionIndicator() {
       setMensagem('Não foi possível encerrar a sessão.')
       return
     }
-    setPainel((prev) => (prev ? { ...prev, sessao: null, ultimaSituacao: 'encerrada' } : prev))
+    acompanhamento.current = null
+    setPainel((prev) => (prev ? { ...prev, sessao: null, ultimaSituacao: 'encerrada', disponibilidade: undefined } : prev))
     setMensagem('')
+    await consultar()
   }
 
   return (
     <div ref={raizRef} className="relative">
       <button
         type="button"
-        onClick={() => setAberto((valor) => !valor)}
+        onClick={() =>
+          setAberto((valor) => {
+            if (valor) acompanhamento.current = null
+            return !valor
+          })
+        }
         className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-semibold ${
-          fase === 'aberta'
+          disponibilidade?.codigo === 'impressora_disponivel' && comunicacao
             ? 'border-[#2BAADF]/30 bg-[#2BAADF]/10 text-[#2BAADF]'
-              : fase === 'expirada' || !comunicacao
+            : fase === 'expirada' || !comunicacao || disponibilidade?.codigo === 'agente_offline' || disponibilidade?.codigo === 'impressao_bloqueada'
               ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
-                : 'border-[#ffffff10] bg-[#ffffff05] text-gray-400'
+              : 'border-[#ffffff10] bg-[#ffffff05] text-gray-400'
         }`}
         aria-haspopup="dialog"
         aria-expanded={aberto}
@@ -337,9 +375,9 @@ export default function PrintSessionIndicator() {
         <div
           role="dialog"
           aria-label="Sessão operacional de impressão"
-          className="absolute right-0 z-40 mt-2 max-h-[min(70vh,26rem)] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-[#ffffff10] bg-[#111111] p-3 shadow-2xl sm:p-4"
+          className="absolute right-0 z-40 mt-2 flex max-h-[min(70vh,26rem)] w-[min(20rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[#ffffff10] bg-[#111111] shadow-2xl"
         >
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start justify-between gap-2 border-b border-[#ffffff08] px-3 py-3 sm:px-4">
             <div>
               <p className="text-[10px] font-black uppercase tracking-widest text-gray-600">Impressão</p>
               <p className="mt-1 text-sm text-gray-300">{rotulo}</p>
@@ -347,13 +385,15 @@ export default function PrintSessionIndicator() {
             <button
               type="button"
               onClick={recolher}
-              className="rounded-lg border border-[#ffffff14] px-2 py-1 text-[11px] text-gray-400 hover:text-white"
-              aria-label="Recolher painel"
-              data-testid="print-session-recolher"
+              title="Fechar painel"
+              className="rounded-lg border border-[#ffffff14] p-1.5 text-gray-400 hover:text-white"
+              aria-label="Fechar painel"
+              data-testid="print-session-fechar"
             >
-              Recolher
+              <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           </div>
+          <div className="overflow-y-auto px-3 py-3 sm:px-4">
           {fase === 'aberta' && painel?.sessao && (
             <dl className="mt-3 space-y-1 text-xs text-gray-400">
               <div>Estação: {estacao ? `${estacao.nome} · ${estacao.codigo}` : painel.sessao.estacao_id}</div>
@@ -362,18 +402,21 @@ export default function PrintSessionIndicator() {
               </div>
               <div>Modelo: {impressora?.modelo || 'Não informado'}</div>
               <div>Classe: {CLASSE[painel.sessao.impressora_classe] ?? painel.sessao.impressora_classe}</div>
-              <div>Situação da sessão: aberta</div>
+              <div>Sessão operacional: {disponibilidade?.sessaoOperacional === 'ativa' ? 'aberta' : disponibilidade?.rotulo || 'aberta'}</div>
+              <div>Comunicação do navegador com o HuginFlow: {comunicacao ? 'online' : 'sem comunicação'}</div>
               <div>
-                {painel.sessao.identidade_fisica_ok
-                  ? 'Identidade física validada. A impressão continua condicionada às regras operacionais.'
-                  : 'Identidade física ainda não verificada.'}
+                Comunicação do agente com o HuginFlow:{' '}
+                {disponibilidade?.presencaAgente === 'online'
+                  ? 'online'
+                  : disponibilidade?.presencaAgente === 'sem_comunicacao'
+                    ? 'sem comunicação'
+                    : 'offline'}
               </div>
-              <div>Estado da comunicação: {comunicacao ? 'online' : 'indisponível'}</div>
-              <div>Estado da impressão: Impressão ainda indisponível.</div>
-              <div>
-                Conexão física:{' '}
-                {fisica === 'identidade_validada' ? 'identidade validada' : fisica === 'conectando' ? 'conectando' : 'desconectada'}
-              </div>
+              <div>{disponibilidade ? textoIdentidadeFisica(disponibilidade) : 'Identidade física ainda não verificada.'}</div>
+              <div>Disponibilidade para impressão: {comunicacao ? rotulo : 'não confirmada nesta consulta'}</div>
+              {disponibilidade?.codigo === 'impressao_bloqueada' && (
+                <div>{mensagemEtiqueta(disponibilidade.motivo)}</div>
+              )}
               <div className="text-gray-500">A estação permanece a mesma. A troca não pede novo código de ativação.</div>
               {painel.trabalhosBloqueados && <div>Novos trabalhos estão bloqueados enquanto a troca estiver aberta.</div>}
             </dl>
@@ -446,9 +489,7 @@ export default function PrintSessionIndicator() {
               placeholder="Impressora da empresa"
               emptyLabel="Nenhuma impressora autorizada para a estação"
             />
-            {Boolean(estacaoTravada || estacaoId) && impressorasSelecionaveis.length === 0 && (
-              <p className="text-[11px] text-gray-500">Nenhuma impressora ativa e autorizada para a estação selecionada.</p>
-            )}
+            {avisoImpressoras && <p className="text-[11px] text-gray-500">{avisoImpressoras}</p>}
             {indisponiveis.length > 0 && (
               <ul className="space-y-1 text-[11px] text-gray-500">
                 {indisponiveis.map((item) => (
@@ -492,6 +533,7 @@ export default function PrintSessionIndicator() {
                 {painel?.sessao ? 'Solicitar troca' : 'Abrir sessão'}
               </button>
             )}
+          </div>
           </div>
         </div>
       )}
