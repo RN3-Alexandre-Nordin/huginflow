@@ -5,6 +5,7 @@ import { empresaHasAddon } from '@/lib/addons/entitlements'
 import { normalizarCodigoEtiqueta } from '@/lib/compras/codigo-etiqueta.mjs'
 import { itemIntegralmenteConferido, quantidadeLeituraValida } from '@/lib/compras/conferencia-caixa-importada.mjs'
 import { hasPermission } from '@/utils/permissions'
+import { createAdminClient } from '@/utils/supabase/admin'
 import { createClient } from '@/utils/supabase/server'
 
 function marcar(inicio: number) {
@@ -385,15 +386,19 @@ export async function confirmarLeituraCaixa(input: {
     created_at?: string
     codigo_lido?: string
     pedido_item_id?: string
+    leitura_id?: string
     quantidade_conferida?: number
     quantidade_prevista?: number | null
     itens_conferidos?: number
     unidades_conferidas?: number
   } | null
-  if (!gravado?.ok || !gravado.codigo_sku) return { error: 'Não foi possível gravar a conferência.' }
+  if (!gravado?.ok || !gravado.codigo_sku || !gravado.leitura_id) return { error: 'Não foi possível gravar a conferência.' }
   return {
     ok: true as const,
     idempotente: gravado.idempotente === true,
+    leituraId: gravado.leitura_id,
+    pedidoId: input.pedidoId,
+    caixaId: input.caixaId,
     codigoSku: gravado.codigo_sku,
     descricao: gravado.descricao || '',
     quantidade: Number(gravado.quantidade),
@@ -455,6 +460,47 @@ export async function registrarProdutoForaCaixa(input: {
     quantidade: Number(gravado.quantidade),
     retirada: gravado.retirada === true,
   }
+}
+
+async function trabalhoDoOperador(trabalhoId: string, fn: 'zpa_reimprimir_trabalho_impressao' | 'zpa_prosseguir_sem_imprimir', extra?: Record<string, unknown>) {
+  const acesso = await gate()
+  if (acesso.error || !acesso.me) return { error: 'Não foi possível imprimir a etiqueta desta caixa.' as const }
+  const admin = createAdminClient()
+  const { data, error } = await admin.rpc(fn, {
+    p_empresa_id: acesso.me.empresa_id,
+    p_operador_usuario_id: acesso.me.id,
+    p_trabalho_id: trabalhoId,
+    ...extra,
+  })
+  if (error || !data?.ok) return { error: 'Não foi possível imprimir a etiqueta desta caixa.' as const }
+  return { ok: true as const, trabalhoId: data.trabalho_id as string, status: (data.status as string | undefined) ?? null }
+}
+
+export async function criarTrabalhoImpressaoLeitura(leituraId: string) {
+  const acesso = await gate()
+  if (acesso.error || !acesso.me) return { error: 'Não foi possível imprimir a etiqueta desta caixa.' as const }
+  const admin = createAdminClient()
+  const { data, error } = await admin.rpc('zpa_criar_trabalho_impressao', {
+    p_empresa_id: acesso.me.empresa_id,
+    p_operador_usuario_id: acesso.me.id,
+    p_leitura_id: leituraId,
+  })
+  if (error || !data?.trabalho_id) return { error: 'Não foi possível imprimir a etiqueta desta caixa.' as const }
+  return {
+    ok: true as const,
+    trabalhoId: data.trabalho_id as string,
+    leituraId: data.leitura_id as string,
+    status: data.status as string,
+    motivo: (data.motivo_falha as string | null) ?? null,
+  }
+}
+
+export async function reimprimirEtiquetaLeitura(trabalhoId: string) {
+  return trabalhoDoOperador(trabalhoId, 'zpa_reimprimir_trabalho_impressao', { p_confirmado: true })
+}
+
+export async function prosseguirSemImprimirEtiqueta(trabalhoId: string) {
+  return trabalhoDoOperador(trabalhoId, 'zpa_prosseguir_sem_imprimir')
 }
 
 export async function retirarProdutoForaCaixa(input: { pedidoId: string; caixaId: string; ocorrenciaId: string }) {

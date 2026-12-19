@@ -21,6 +21,7 @@
 # next.js
 /.next/
 /out/
+src/lib/supabase/build-stamp.json
 
 # production
 /build
@@ -38,6 +39,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # MCP local overrides (opcional; o exemplo versionado é mcp.json.example)
 # .cursor/mcp.json

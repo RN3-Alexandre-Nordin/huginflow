@@ -1,0 +1,30 @@
+# Credenciais e ambiente local — nunca entram no contexto de build.
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
+cloudflared
+
+# Artefatos locais e dependências (o estágio deps reinstala).
+.git
+.github
+.next
+node_modules
+out
+build
+coverage
+test-results
+playwright-report
+blob-report
+tmp
+.cursor
+.continue
+.vercel
+
+# Pacotes e notas locais
+*.zip
+*.log
+*.tsbuildinfo
+npm-debug.log*

@@ -20,9 +20,9 @@ test.describe('Card hub', () => {
     await openFirstCardHub(page)
     const meta = page.getByTestId('hub-meta')
     await expect(meta).toBeVisible()
-    await expect(meta.getByText('Responsável')).toBeVisible()
-    await expect(meta.getByText('Prazo')).toBeVisible()
-    await expect(meta.getByText('Cliente')).toBeVisible()
+    await expect(meta.getByText('Responsável', { exact: true })).toBeVisible()
+    await expect(meta.getByText('Prazo', { exact: true })).toBeVisible()
+    await expect(meta.getByText('Cliente', { exact: true })).toBeVisible()
   })
 
   test('[UI-CARD-03] Hub: Observações + Salvar', async ({ page }) => {

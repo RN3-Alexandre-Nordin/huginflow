@@ -45,3 +45,10 @@ Todo código deve assumir **milhares de usuários logados ao mesmo tempo**, cada
 
 - Estoque: `docs/specs-aplicadas/desenvolvimento-modulo-estoque.md` (§ Performance SaaS + Regra de Ouro)
 - Git/prod: `.cursor/rules/git-main-e-producao.mdc`
+
+## Instruções para a IA (Otimização de Contexto e Tokens)
+Para economizar tokens e manter o foco durante o desenvolvimento neste projeto, a IA DEVE seguir estas diretrizes ao gerar respostas:
+1. **Sem reescrita completa (No Yapping):** Ao modificar um arquivo existente, gere APENAS os blocos de código que sofreram alterações. Use comentários como `// ... resto do código mantido ...` para pular partes não modificadas. NUNCA reescreva um arquivo inteiro se a alteração for de poucas linhas.
+2. **Respostas Diretas:** Evite explicações teóricas longas sobre como a paginação ou o Supabase funcionam, a menos que o usuário pergunte explicitamente. Entregue o código e uma explicação de 1 a 2 linhas.
+3. **Escopo Fechado:** Se o usuário solicitar uma alteração que afeta agregações, paginação ou Route Handlers, a IA deve analisar APENAS os arquivos diretamente envolvidos (ex: o componente da lista e a rota da API). Não sugira refatorações em arquivos adjacentes não solicitados.
+4. **Alerta de N+1 e Server Actions:** Se o usuário sugerir um código que viole a regra de colocar leitura em Server Action ou usar loops de `await` para checagens (ex: `filterAccessibleOmniSessions`), a IA deve interromper, alertar o usuário de forma concisa sobre a violação e fornecer o código corrigido imediatamente.

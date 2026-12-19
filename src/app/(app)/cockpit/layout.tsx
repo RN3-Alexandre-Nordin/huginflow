@@ -3,6 +3,7 @@ import Providers from "@/components/Providers";
 import { buildCockpitNavPermissions } from "@/utils/cockpit-nav-permissions";
 import { getEmpresaAddons } from "@/lib/addons/entitlements";
 import CockpitShell from "./CockpitShell";
+import { podeOperarImpressao } from "./print-session-actions";
 
 export default async function CockpitLayout({
   children,
@@ -41,6 +42,7 @@ export default async function CockpitLayout({
         navPermissions={buildCockpitNavPermissions(me)}
         empresaAddons={empresaAddons}
         empresaId={me?.empresa_id ?? undefined}
+        mostrarImpressaoOperacional={podeOperarImpressao(me, "view")}
       >
         {children}
       </CockpitShell>

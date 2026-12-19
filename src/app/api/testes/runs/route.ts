@@ -79,8 +79,11 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { headed?: boolean; suite?: string }
   const headed = Boolean(body.headed)
   const suite = body.suite || 'agent-dev'
-  if (suite !== 'e2e-core' && suite !== 'agent-dev') {
-    return NextResponse.json({ error: 'Suite não suportada ainda.' }, { status: 400 })
+  if (suite !== 'agent-dev') {
+    return NextResponse.json(
+      { error: 'A suíte roda sempre o sistema inteiro (agent-dev).' },
+      { status: 400 },
+    )
   }
 
   const baseUrl =

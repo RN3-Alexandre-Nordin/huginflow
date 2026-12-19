@@ -1,14 +1,31 @@
+# DEV local. A interpolação dos build-args não usa env_file.
+# Comando: docker compose --env-file .env.local up --build
 services:
   app:
     container_name: huginflow-app
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+        SUPABASE_URL: ${SUPABASE_URL:-${NEXT_PUBLIC_SUPABASE_URL}}
+        SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-${NEXT_PUBLIC_SUPABASE_ANON_KEY}}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_LANDING_PAGE_TOKEN: ${NEXT_PUBLIC_LANDING_PAGE_TOKEN:-}
+        HUGINFLOW_ENV: ${HUGINFLOW_ENV:-development}
+        HUGINFLOW_SUPABASE_PROJECT_REF: ${HUGINFLOW_SUPABASE_PROJECT_REF:-vujqukqsfwmoezwyuoum}
+        NEXT_PUBLIC_HUGINFLOW_ENV: ${NEXT_PUBLIC_HUGINFLOW_ENV:-development}
+        NEXT_PUBLIC_HUGINFLOW_SUPABASE_PROJECT_REF: ${NEXT_PUBLIC_HUGINFLOW_SUPABASE_PROJECT_REF:-vujqukqsfwmoezwyuoum}
     restart: always
     ports:
       - "3000:3000"
     env_file:
-      - .env
+      - path: .env.local
+        required: true
     environment:
       - NODE_ENV=production
-      # Preferir HUGINFLOW_ENV; HUGINFLOW_ENV ainda lido pelo código como legado.
-      - HUGINFLOW_ENV=${HUGINFLOW_ENV:-${HUGINFLOW_ENV:-development}}
-      - HUGINFLOW_ENV=${HUGINFLOW_ENV:-${HUGINFLOW_ENV:-development}}
+      - HUGINFLOW_ENV=${HUGINFLOW_ENV:-development}
+      - HUGINFLOW_SUPABASE_PROJECT_REF=${HUGINFLOW_SUPABASE_PROJECT_REF:-vujqukqsfwmoezwyuoum}
+      - NEXT_PUBLIC_HUGINFLOW_ENV=${NEXT_PUBLIC_HUGINFLOW_ENV:-development}
+      - NEXT_PUBLIC_HUGINFLOW_SUPABASE_PROJECT_REF=${NEXT_PUBLIC_HUGINFLOW_SUPABASE_PROJECT_REF:-vujqukqsfwmoezwyuoum}
