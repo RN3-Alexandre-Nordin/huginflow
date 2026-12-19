@@ -8,7 +8,7 @@ import { config as loadDotenv } from 'dotenv'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
-import { assertDevTarget } from './test-env-guard.mjs'
+import { assertTestTarget } from './test-env-guard.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '../..')
@@ -80,7 +80,7 @@ function assertConfig() {
   if (!PASSWORD) missing.push('TEST_PASSWORD')
   if (!TENANT_ID) missing.push('TEST_TENANT_ID')
   if (missing.length) throw new Error(`Preflight Fase 5: ausente ${missing.join(', ')}`)
-  assertDevTarget()
+  assertTestTarget()
 }
 
 function assertOk(error, context) {

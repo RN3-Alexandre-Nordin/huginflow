@@ -1,0 +1,59 @@
+-- DIV-01B — roteiro de integração. Não é migration.
+-- Não aplicar em DEV nem em PROD a partir deste arquivo.
+-- Executar só numa base descartável, depois da migration
+-- 20261201223000_com_caixa_produtos_fora.sql, dentro de uma transação
+-- que termina em ROLLBACK.
+--
+-- LIMITAÇÃO: este arquivo contém somente comentários. Não há SQL executável
+-- aqui. Os testes executáveis deste roteiro ficam para a homologação DEV.
+
+-- Casos cobertos pelo roteiro (cada um deve falhar o script se o comportamento divergir):
+-- 1. Registro de SKU ativo da empresa, fora da composição, com código oficial ou de-para do fornecedor.
+-- 2. Segunda chamada com o mesmo requisicao_id e o mesmo payload devolve idempotente = true e o mesmo id.
+-- 3. Mesmo requisicao_id com caixa, SKU, código normalizado ou quantidade diferentes levanta exceção.
+-- 4. Leituras legítimas distintas (requisicao_id diferente) do mesmo SKU, inclusive por códigos alternativos diferentes, inserem linhas separadas.
+-- 5. SKU da composição da caixa, SKU inexistente, SKU inativo e SKU de outra empresa são rejeitados.
+-- 6. Quantidade nula, zero, negativa, NaN, fora de numeric(14,4) ou com mais de 4 casas é rejeitada na RPC e na constraint.
+-- 7. Código que não identifica o SKU informado é rejeitado.
+-- 8. Retirada recebe caixa e ocorrência, valida empresa, pedido, permissão, modelo e caixa aberta, preenche retirada_em e retirada_usuario_id e não apaga a linha.
+-- 9. Segunda retirada devolve a mesma ocorrência e retirada_em, com idempotente = true, sem reativar.
+-- 10. Nova ocorrência ou retirada invalida análise em_analise ou aprovada e preserva a linha de fechamento anterior.
+-- 11. Nova solicitação soma ocorrências ativas do mesmo SKU somente se a unidade histórica for a mesma.
+--     Grava codigo_normalizado = 'sku:' || sku_id, descricao_informada e a unidade no campo unidade.
+--     Não grava unidade em observacao. Ocorrência retirada não entra.
+--     Unidades diferentes do mesmo SKU bloqueiam o fechamento e pedem regularização, sem conversão.
+-- 12. Fechamento rejeitado permanece com os itens da tentativa. A solicitação seguinte cria outro fechamento.
+-- 13. Caixa sem ocorrência produz a mesma assinatura de composição + leituras (sufixo de ocorrência vazio).
+-- 14. Usuário authenticated sem permissão de conferência recebe exceção em identificar, registrar, retirar e solicitar.
+-- 15. Superadmin autenticado em outra empresa não lê a linha (RLS por current_user_empresa_id) e a RPC não encontra a caixa.
+-- 16. Empresa com planilha diferente de atlas é rejeitada por com_caixa_exigir_modelo_atlas.
+-- 17. Caixa com status diferente de aberta rejeita registro e retirada.
+-- 18. anon e service_role não têm EXECUTE nas RPCs nem privilégio na tabela.
+-- 19. authenticated tem só SELECT. INSERT, UPDATE e DELETE diretos não são concedidos; a policy é somente SELECT.
+-- 20. Registro, retirada e solicitação não inserem em est_movimentos, est_saldos, com_importado_leituras nem recebimento.
+-- 21. Duas transações concorrentes com o mesmo requisicao_id: uma grava e a outra é idempotente ou aguarda o lock.
+-- 22. Registro e solicitação compartilham o lock caixa-fechamento: a assinatura capturada não fica obsoleta em silêncio.
+-- 23. Fluxo sem ocorrência continua aprovando sem_divergencia quando não há falta nem sobra.
+-- 24. SKU inativo é recusado por com_identificar_codigo_caixa antes de classificar pertencimento à caixa, mesmo se o item estiver na composição.
+-- 25. SKU ativo sem unidade_estoque não é gravado como UN. Identificação fora da caixa devolve sem_unidade e o registro recusa.
+-- 26. Repetir com_registrar_produto_fora_caixa depois da retirada devolve retirada = true e o mesmo id, sem limpar retirada_em e sem nova linha.
+-- 27. com_retirar_produto_fora_caixa(caixa, ocorrência) recusa ocorrência de outra caixa ou de outra empresa.
+-- 28. JSON de fechamento expõe itens[].unidade. Registro antigo com unidade nula e observacao 'Unidade: CX' permanece legível na apresentação.
+-- 29. Inserir produto_diferente com codigo_normalizado sku:<uuid> e sku_id diferente ou nulo levanta colisão de identidade. O par canônico sku_id + 'sku:' || sku_id passa.
+-- 30. Origem manual com código desconhecido só grava SKU ativo cadastrado se o termo casa com código, código de barras, descrição ou nome e a confirmação é explícita (origem manual + termo). Não insere cad_sku_depara. Produto não cadastrado é rejeitado.
+-- 31. Origem sku, alternativo ou ocr continua exigindo que o código lido identifique o SKU informado. Código desconhecido segue bloqueado.
+-- 33. Identificação manual válida: o código bipado, resolvido primeiro pelo de-para ativo do fornecedor e depois pelo código oficial, identifica o mesmo SKU ativo informado. A RPC grava, preserva codigo_lido e origem manual e não insere cad_sku_depara.
+-- 34. Tentativa de substituir código conhecido por outro SKU: origem manual é rejeitada quando o código identifica outro SKU, um SKU inativo ou mais de um SKU (ambíguo). O código original não é reassociado.
+-- 32. com_confirmar_leitura_caixa_importada já exige cad_skus.ativo; esta migration não altera essa função.
+
+-- Conferências de privilégio, sem dados de negócio:
+-- SELECT has_table_privilege('anon', 'public.com_caixa_produtos_fora', 'SELECT'); -- esperado false
+-- SELECT has_table_privilege('service_role', 'public.com_caixa_produtos_fora', 'INSERT'); -- esperado false
+-- SELECT has_table_privilege('authenticated', 'public.com_caixa_produtos_fora', 'SELECT'); -- esperado true
+-- SELECT has_table_privilege('authenticated', 'public.com_caixa_produtos_fora', 'INSERT'); -- esperado false
+-- SELECT has_function_privilege('anon', 'public.com_registrar_produto_fora_caixa(uuid,uuid,text,numeric,uuid,text,text)', 'EXECUTE'); -- false
+-- SELECT has_function_privilege('service_role', 'public.com_registrar_produto_fora_caixa(uuid,uuid,text,numeric,uuid,text,text)', 'EXECUTE'); -- false
+-- SELECT has_function_privilege('authenticated', 'public.com_registrar_produto_fora_caixa(uuid,uuid,text,numeric,uuid,text,text)', 'EXECUTE'); -- true
+-- SELECT has_function_privilege('authenticated', 'public.com_retirar_produto_fora_caixa(uuid,uuid)', 'EXECUTE'); -- true
+-- SELECT has_function_privilege('anon', 'public.com_retirar_produto_fora_caixa(uuid,uuid)', 'EXECUTE'); -- false
+-- SELECT relrowsecurity FROM pg_class WHERE oid = 'public.com_caixa_produtos_fora'::regclass; -- true

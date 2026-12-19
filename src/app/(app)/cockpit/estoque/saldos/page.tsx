@@ -8,8 +8,14 @@ import EstoquePagination from '@/components/estoque/EstoquePagination'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
 import { estoqueRange, parseEstoquePage } from '@/lib/estoque/listagem'
-import { BUSCA_LIMITE, filtroCodigosSku, filtroNomeSku, ordenarPorCodigo } from '@/lib/estoque/busca-cadastro.mjs'
+import {
+  buscarCadastroEstoque,
+  ESTRATEGIA_SKU_OTIMIZADA,
+  type ClienteBusca,
+} from '@/lib/estoque/buscar-cadastro'
+import { SkuSelect } from '@/components/estoque/SkuSelect'
 import { EstoqueBuscaCampo } from '../busca-campo'
+import { SaldosFiltrosController } from './SaldosFiltrosController'
 import { saldosCamposPendentes } from '@/lib/estoque/saldos-criterios.mjs'
 
 export const metadata = { title: 'Posição de Saldos | HuginFlow' }
@@ -150,39 +156,21 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
     if (!empresaId) {
       avisoProduto = 'Empresa da sessão não identificada. A pesquisa de produto foi interrompida.'
     } else {
-      const filtroCodigo = filtroCodigosSku(skuBusca)
-      const filtroNome = filtroNomeSku(skuBusca)
-      const { data: exatos, error: erroExato } = filtroCodigo
-        ? await supabase
-            .from('cad_skus')
-            .select('id, codigo, nome, codigo_barras')
-            .eq('empresa_id', empresaId)
-            .or(filtroCodigo)
-            .order('codigo')
-            .limit(BUSCA_LIMITE)
-        : { data: [], error: null }
-      if (erroExato) {
-        avisoProduto = erroExato.message
+      const busca = await buscarCadastroEstoque(supabase as unknown as ClienteBusca, {
+        empresaId,
+        tipo: 'sku',
+        termo: skuBusca,
+        estrategia: ESTRATEGIA_SKU_OTIMIZADA,
+      })
+      if (busca.error) {
+        avisoProduto = busca.error
+      } else if (busca.itens.length === 1) {
+        skuResolvido = busca.itens[0] as SkuCandidato
+      } else if (busca.itens.length > 1) {
+        skuCandidatos = busca.itens as SkuCandidato[]
+        avisoProduto = 'Mais de um produto encontrado. Escolha o SKU.'
       } else {
-        let lista = ordenarPorCodigo((exatos ?? []) as SkuCandidato[], skuBusca)
-        if (lista.length === 0 && filtroNome) {
-          const { data: parciais, error: erroParcial } = await supabase
-            .from('cad_skus')
-            .select('id, codigo, nome, codigo_barras')
-            .eq('empresa_id', empresaId)
-            .ilike('nome', filtroNome)
-            .order('codigo')
-            .limit(BUSCA_LIMITE)
-          if (erroParcial) avisoProduto = erroParcial.message
-          else lista = (parciais ?? []) as SkuCandidato[]
-        }
-        if (!avisoProduto && lista.length === 1) skuResolvido = lista[0]
-        else if (!avisoProduto && lista.length > 1) {
-          skuCandidatos = lista
-          avisoProduto = 'Mais de um produto encontrado. Escolha o SKU.'
-        } else if (!avisoProduto) {
-          avisoProduto = 'Nenhum produto encontrado para esse código, código de barras ou descrição.'
-        }
+        avisoProduto = 'Nenhum produto encontrado para esse código, código de barras ou descrição.'
       }
     }
   } else if (skuIdUrl && empresaId) {
@@ -506,9 +494,8 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
                 : 'sm:grid-cols-[minmax(0,1fr)_auto]'
             }`}
           >
-            <EstoqueBuscaCampo
+            <SkuSelect
               empresaId={empresaId}
-              tipo="sku"
               rotulo="Produto"
               placeholder="Código oficial, código de barras ou descrição"
               name="sku_id"
@@ -563,11 +550,7 @@ export default async function EstoqueSaldosPage({ searchParams }: PageProps) {
           </div>
         </form>
         <style>{`#saldos-filtros [data-invalid="1"]{border-color:#ef4444 !important}`}</style>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){var form=document.getElementById('saldos-filtros');if(!form)return;var btn=form.querySelector('[data-consultar]');function restaurar(){if(!btn)return;btn.removeAttribute('data-busy');btn.removeAttribute('aria-busy');btn.disabled=false;var spin=btn.querySelector('[data-spin]');var label=btn.querySelector('[data-label]');if(spin){spin.classList.add('hidden');spin.style.display='';}if(label)label.textContent='Consultar';}function limparLocal(){var local=form.querySelector('[data-local-texto]');var box=form.querySelector('[data-erro-for="local"]');if(local){local.removeAttribute('data-invalid');local.removeAttribute('aria-invalid');}if(box){box.textContent='';box.classList.add('hidden');}}function validar(){var aba=(form.querySelector('[name="aba"]')||{}).value||'proprio';var visao=(form.querySelector('[name="visao"]')||{}).value||'por_local';var textoEl=form.querySelector('[data-produto-texto]');var hidden=form.querySelector('input[data-sku-hidden]');var local=form.querySelector('[data-local-texto]');var localId=form.querySelector('input[name="local_id"]');var texto=textoEl&&textoEl.value.trim();var sku=hidden&&hidden.value;var locTxt=local&&local.value.trim();var loc=localId&&localId.value;if((textoEl&&textoEl.getAttribute('data-buscando')==='1')||(local&&local.getAttribute('data-buscando')==='1'))return false;limparLocal();var msgProd='';var msgLoc='';if(texto&&!sku){msgProd='Selecione um produto válido na lista de resultados.';}else if(aba==='proprio'&&visao!=='total'){if(locTxt&&!loc){msgLoc='Selecione um local válido na lista de resultados.';}else if(!sku&&!loc){msgProd='Informe um produto ou selecione um local específico.';msgLoc=msgProd;}}else if(!sku){msgProd='Informe um produto para consultar.';}form.dispatchEvent(new CustomEvent('saldos-criterio',{detail:{produto:msgProd,local:msgLoc}}));if(msgLoc&&local){local.setAttribute('data-invalid','1');local.setAttribute('aria-invalid','true');}var foco=msgProd?textoEl:(msgLoc?local:null);if(foco&&foco.focus)foco.focus();return !msgProd&&!msgLoc;}form.addEventListener('submit',function(ev){var sub=ev.submitter;if(!sub||sub.getAttribute('data-consultar')!=='1')return;if(sub.getAttribute('data-busy')==='1'){ev.preventDefault();return;}if(!validar()){ev.preventDefault();return;}ev.preventDefault();var marcar=form.querySelector('input[data-consultar-flag]');if(!marcar){marcar=document.createElement('input');marcar.type='hidden';marcar.name='consultar';marcar.setAttribute('data-consultar-flag','1');form.appendChild(marcar);}marcar.value='1';sub.setAttribute('data-busy','1');sub.setAttribute('aria-busy','true');sub.disabled=true;var spin=sub.querySelector('[data-spin]');var label=sub.querySelector('[data-label]');if(spin){spin.classList.remove('hidden');spin.style.display='inline-block';}if(label)label.textContent='Consultando saldos...';var href=location.href;var timer=setTimeout(function(){if(location.href===href)restaurar();},45000);window.addEventListener('pagehide',function(){clearTimeout(timer);},{once:true});requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(function(){try{HTMLFormElement.prototype.submit.call(form);}catch(e){clearTimeout(timer);restaurar();}},60);});});});window.addEventListener('pageshow',restaurar);})();`,
-          }}
-        />
+        <SaldosFiltrosController />
 
         {aba === 'proprio' ? (
           visao === 'por_local' ? (

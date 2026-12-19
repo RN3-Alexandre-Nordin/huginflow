@@ -33,7 +33,7 @@ export default async function ComprasConfigPage() {
     supabase
       .from('com_config')
       .select(
-        'aprovacao_ativa, nivel1_grupo_id, nivel1_teto, nivel2_grupo_id, nivel2_a_partir, recebimento_por_caixa, caixa_proximo, recebimento_importados, fornecedor_importacao_id, importados_limpeza, importados_agenda, impressora_etiqueta, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id, planilha_pedido_modelo',
+        'aprovacao_ativa, nivel1_grupo_id, nivel1_teto, nivel2_grupo_id, nivel2_a_partir, recebimento_por_caixa, caixa_proximo, recebimento_importados, fornecedor_importacao_id, importados_limpeza, importados_agenda, impressora_etiqueta, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id, planilha_pedido_modelo, inatividade_operador_minutos',
       )
       .eq('empresa_id', me!.empresa_id)
       .maybeSingle(),
@@ -67,16 +67,14 @@ export default async function ComprasConfigPage() {
           discrepância de valor suspende a nota quando passa do percentual.
         </p>
       </div>
-      {canEdit ? (
-        <ComprasConfigForm
-          grupos={grupos || []}
-          locais={locais || []}
-          fornecedores={fornecedores || []}
-          config={config}
-        />
-      ) : (
-        <p className="text-sm text-gray-400">Somente leitura. Sem permissão para editar.</p>
-      )}
+      {!canEdit ? <p className="text-sm text-gray-400">Somente leitura. Sem permissão para editar.</p> : null}
+      <ComprasConfigForm
+        grupos={grupos || []}
+        locais={locais || []}
+        fornecedores={fornecedores || []}
+        config={config}
+        somenteLeitura={!canEdit}
+      />
     </div>
   )
 }

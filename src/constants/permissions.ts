@@ -79,6 +79,16 @@ export const PERMISSION_CATEGORIES: PermissionCategory[] = [
           { slug: 'delete', label: 'Excluir', icon: Trash2 },
         ],
       },
+      {
+        slug: 'impressao_operacao',
+        label: 'Impressão operacional',
+        actions: [
+          { slug: 'view', label: 'Consultar sessão', icon: Eye },
+          { slug: 'create', label: 'Abrir sessão', icon: Plus },
+          { slug: 'edit', label: 'Renovar sessão', icon: Pencil },
+          { slug: 'delete', label: 'Encerrar sessão', icon: Trash2 },
+        ],
+      },
     ],
   },
   {

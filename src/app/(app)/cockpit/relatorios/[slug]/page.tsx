@@ -185,7 +185,10 @@ export default async function RelatorioSlugPage(props: {
       )}
 
       {report.error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+        <div
+          data-testid="report-error"
+          className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+        >
           {report.error}
         </div>
       )}

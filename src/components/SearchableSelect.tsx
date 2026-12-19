@@ -214,6 +214,7 @@ export default function SearchableSelect({
           <ul
             id={listboxId}
             role="listbox"
+            data-searchable-select-list=""
             style={{
               position: 'fixed',
               top: coords.top,

@@ -1,97 +1,146 @@
-/** Credenciais Supabase no servidor — escolhe par URL + anon key com o mesmo project ref. */
+import {
+  assertSupabaseEnvironment,
+  BUILD_STAMP_VERSION,
+  decodeJwtPayload,
+  type BuildStamp,
+  type ValidatedSupabaseEnv,
+} from './guard'
 
-function decodeJwtRef(jwt: string): string | null {
+type StampFs = {
+  existsSync: (path: string) => boolean
+  readFileSync: (path: string, encoding: 'utf8') => string
+  writeFileSync: (path: string, data: string, encoding: 'utf8') => void
+}
+
+function nodeBuiltin<T>(id: 'fs' | 'path'): T {
+  const getter = (process as { getBuiltinModule?: (name: string) => T }).getBuiltinModule
+  if (!getter) {
+    throw new Error('[supabase-env] leitura do carimbo exige o runtime Node.js')
+  }
+  return getter(id)
+}
+
+/** Nome inline pelo Next em `next.config` `env`. Faz parte do bundle, não do arquivo externo. */
+export const COMPILED_BUILD_STAMP_KEY = 'HUGINFLOW_COMPILED_BUILD_STAMP'
+
+function stampFiles(): string[] {
+  const { join } = nodeBuiltin<{ join: (...parts: string[]) => string }>('path')
+  return [
+    join(process.cwd(), 'huginflow-build-stamp.json'),
+    join(process.cwd(), 'src', 'lib', 'supabase', 'build-stamp.json'),
+  ]
+}
+
+let cached: ValidatedSupabaseEnv | null = null
+
+export function resetSupabaseEnvCache() {
+  cached = null
+}
+
+export function parseBuildStamp(value: unknown): BuildStamp | null {
+  if (!value || typeof value !== 'object') return null
+  const parsed = value as Partial<BuildStamp>
+  if (parsed.appEnv !== 'development' && parsed.appEnv !== 'production') return null
+  if (typeof parsed.projectRef !== 'string' || !parsed.projectRef) return null
+  const version = typeof parsed.version === 'number' ? parsed.version : 0
+  return { appEnv: parsed.appEnv, projectRef: parsed.projectRef, version }
+}
+
+export function readCompiledBuildStamp(): BuildStamp | null {
+  // Acesso estático: o Next substitui esta referência pelo literal da build.
+  // process.env[chave] não é incorporado e um valor de runtime ocuparia o lugar do carimbo.
+  const raw = process.env.HUGINFLOW_COMPILED_BUILD_STAMP
+  if (!raw) return null
   try {
-    const payload = JSON.parse(
-      Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'),
-    ) as { ref?: string }
-    return payload.ref ?? null
+    return parseBuildStamp(JSON.parse(raw) as unknown)
   } catch {
     return null
   }
 }
 
-export function getSupabaseProjectRef(url: string): string | null {
-  const match = url.match(/https:\/\/([^.]+)\.supabase\.co/)
-  return match?.[1] ?? null
-}
-
-function unique(values: Array<string | undefined>): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const v of values) {
-    const t = v?.trim()
-    if (!t || seen.has(t)) continue
-    seen.add(t)
-    out.push(t)
-  }
-  return out
-}
-
-function pickAlignedCredentials(): { url: string; anonKey: string } {
-  const urlCandidates = unique([
-    process.env.SUPABASE_URL,
-    process.env.NEXT_PUBLIC_SUPABASE_URL,
-  ])
-  const keyCandidates = unique([
-    process.env.SUPABASE_ANON_KEY,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-  ])
-
-  for (const url of urlCandidates) {
-    const urlRef = getSupabaseProjectRef(url)
-    for (const anonKey of keyCandidates) {
-      const keyRef = decodeJwtRef(anonKey)
-      if (urlRef && keyRef && urlRef === keyRef) {
-        return { url, anonKey }
-      }
+export function readBuildStamp(): BuildStamp | null {
+  const { existsSync, readFileSync } = nodeBuiltin<StampFs>('fs')
+  for (const file of stampFiles()) {
+    if (!existsSync(file)) continue
+    try {
+      return parseBuildStamp(JSON.parse(readFileSync(file, 'utf8')) as unknown)
+    } catch {
+      return null
     }
   }
-
-  const url = urlCandidates[0]
-  const anonKey = keyCandidates[0]
-  if (!url || !anonKey) {
-    throw new Error(
-      'Supabase ausente: defina SUPABASE_URL e SUPABASE_ANON_KEY (ou NEXT_PUBLIC_* no build).',
-    )
-  }
-
-  const urlRef = getSupabaseProjectRef(url)
-  const keyRef = decodeJwtRef(anonKey)
-  if (urlRef && keyRef && urlRef !== keyRef) {
-    console.error(
-      `[Supabase] URL ref (${urlRef}) ≠ anon key ref (${keyRef}) — usando primeiro par disponível.`,
-    )
-  }
-
-  return { url, anonKey }
+  return null
 }
 
-let cached: { url: string; anonKey: string } | null = null
+export function writeBuildStampFile(stamp: Pick<BuildStamp, 'appEnv' | 'projectRef'>) {
+  const body: BuildStamp = {
+    appEnv: stamp.appEnv,
+    projectRef: stamp.projectRef,
+    version: BUILD_STAMP_VERSION,
+  }
+  const { writeFileSync } = nodeBuiltin<StampFs>('fs')
+  writeFileSync(stampFiles()[1], `${JSON.stringify(body)}\n`, 'utf8')
+}
 
-function getCredentials() {
-  if (!cached) cached = pickAlignedCredentials()
+function validate(): ValidatedSupabaseEnv {
+  const checkBuildStamp = process.env.NODE_ENV === 'production'
+  return assertSupabaseEnvironment(process.env, {
+    context: 'server',
+    checkBuildStamp,
+    buildStamp: checkBuildStamp ? readBuildStamp() : null,
+    compiledStamp: checkBuildStamp ? readCompiledBuildStamp() : undefined,
+    requireCompiledStamp: checkBuildStamp,
+  })
+}
+
+function getValidated(): ValidatedSupabaseEnv {
+  if (!cached) cached = validate()
   return cached
 }
 
 export function getServerSupabaseUrl(): string {
-  return getCredentials().url
+  return getValidated().url
 }
 
 export function getServerSupabaseAnonKey(): string {
-  return getCredentials().anonKey
+  return getValidated().anonKey
+}
+
+export function getServerSupabaseServiceRoleKey(): string {
+  const serviceRoleKey = getValidated().serviceRoleKey
+  if (!serviceRoleKey) {
+    throw new Error('[supabase-env] SUPABASE_SERVICE_ROLE_KEY ausente nas variáveis de ambiente.')
+  }
+  return serviceRoleKey
+}
+
+export function getValidatedAppEnvironment() {
+  return getValidated().appEnv
+}
+
+export function isValidatedDevelopment(): boolean {
+  return getValidated().appEnv === 'development'
 }
 
 export function getSupabaseCredentialDiagnostics() {
-  const url = getServerSupabaseUrl()
-  const anonKey = getServerSupabaseAnonKey()
-  const urlRef = getSupabaseProjectRef(url)
-  const anonRef = decodeJwtRef(anonKey)
+  const validated = getValidated()
   return {
-    urlRef,
-    anonRef,
-    keysAligned: Boolean(urlRef && anonRef && urlRef === anonRef),
+    urlRef: validated.projectRef,
+    anonRef: validated.anonKeyRefVerified ? validated.projectRef : null,
+    keysAligned: validated.anonKeyRefVerified,
+    appEnv: validated.appEnv,
+    serviceRoleRefVerified: validated.serviceRoleRefVerified,
   }
 }
 
-export { decodeJwtRef }
+export function getSupabaseProjectRef(url: string): string | null {
+  try {
+    const host = new URL(url).hostname
+    return host.match(/^([a-z0-9]+)\.supabase\.co$/i)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
+export function decodeJwtRef(jwt: string): string | null {
+  return decodeJwtPayload(jwt)?.ref ?? null
+}

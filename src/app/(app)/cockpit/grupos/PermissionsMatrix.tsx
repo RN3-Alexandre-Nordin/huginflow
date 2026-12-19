@@ -208,11 +208,7 @@ export default function PermissionsMatrix({
   }
 
   return (
-    <div
-      className={`overflow-hidden rounded-2xl border border-[#ffffff0a] bg-[#111111] ${
-        disabled ? 'opacity-60 pointer-events-none select-none' : ''
-      }`}
-    >
+    <div className="overflow-hidden rounded-2xl border border-[#ffffff0a] bg-[#111111]">
       <div className="border-b border-[#ffffff0a] bg-[#0A0A0A]/80 px-3 pt-3 pb-2 sm:px-4">
         <div className="mb-2 flex items-center gap-2 px-1">
           <Shield className="h-3.5 w-3.5 text-[#2BAADF]" />
@@ -257,7 +253,7 @@ export default function PermissionsMatrix({
       </div>
 
       {activeCategory && (
-        <>
+        <div className={disabled ? 'opacity-60' : undefined}>
           <div className="border-b border-[#ffffff08] px-5 py-3.5 sm:px-6 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-white">{activeCategory.label}</h3>
@@ -326,7 +322,7 @@ export default function PermissionsMatrix({
               onToggleAllModule={toggleAllModule}
             />
           </div>
-        </>
+        </div>
       )}
     </div>
   )

@@ -6,10 +6,11 @@
  * | npm run dev (local)| development    | VPS Evolution DEV        | URL público (túnel*)      |
  * | Docker VPS prod    | production     | VPS Evolution PROD       | app.huginflow.com         |
  *
- * Prioridade ENV: HUGINFLOW_ENV > NODE_ENV.
+ * Ambiente da aplicação: somente HUGINFLOW_ENV (não usa NODE_ENV).
  * Webhook: HUGINFLOW_WEBHOOK_URL_* (ou genéricas WHATSAPP_*).
  */
 
+import { parseAppEnvironment } from '@/lib/supabase/guard'
 import { getServerSupabaseUrl, getSupabaseCredentialDiagnostics } from '@/lib/supabase/env'
 
 export type PlatformEnvironment = 'development' | 'production'
@@ -39,10 +40,7 @@ const DEFAULTS: Record<
 }
 
 export function getPlatformEnvironment(): PlatformEnvironment {
-  const explicit = (process.env.HUGINFLOW_ENV || '').trim().toLowerCase()
-  if (explicit === 'development' || explicit === 'dev') return 'development'
-  if (explicit === 'production' || explicit === 'prod') return 'production'
-  return process.env.NODE_ENV === 'production' ? 'production' : 'development'
+  return parseAppEnvironment(process.env.HUGINFLOW_ENV)
 }
 
 function readEnv(

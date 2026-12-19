@@ -31,6 +31,14 @@
 | Setup addon CRM | [setup/addon-crm.md](./setup/addon-crm.md) |
 | Backlog resumido | [specs-a-aplicar/README.md](./specs-a-aplicar/README.md) |
 
+## Suporte (RAG por módulo)
+
+| Papel | Doc |
+|-------|-----|
+| Guia checklist, um arquivo por módulo | [rag/GUIA.md](./rag/GUIA.md) |
+
+Sem customização de cliente e sem FinOps.
+
 ## Schema / ops (DEV → PROD)
 
 | Papel | Doc |

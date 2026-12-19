@@ -1,22 +1,26 @@
 # Deploy de PRODUÇÃO na VPS — Hugin Flow
 # Hosts: app.huginflow.com (cockpit) + huginflow.com / www (landing)
 #
-# Dev local: npm run dev + .env.local (não use este compose).
-#
-# Na VPS / Portainer: imagem ghcr.io/rn3-alexandre-nordin/huginflow:latest
-# docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Stack autônomo para Docker Swarm / Portainer.
+# Não combina com docker-compose.yml e não compila imagem no host.
+# Imagem: ghcr.io/rn3-alexandre-nordin/huginflow:latest
 
 services:
   app:
     image: ghcr.io/rn3-alexandre-nordin/huginflow:latest
-    restart: unless-stopped
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
     env_file:
       - .env
 
     environment:
       - NODE_ENV=production
       - HUGINFLOW_ENV=${HUGINFLOW_ENV:-production}
-      - HUGINFLOW_ENV=${HUGINFLOW_ENV:-production}
+      - HUGINFLOW_SUPABASE_PROJECT_REF=${HUGINFLOW_SUPABASE_PROJECT_REF:-zmypzexefjbovuknjlid}
+      - NEXT_PUBLIC_HUGINFLOW_ENV=${NEXT_PUBLIC_HUGINFLOW_ENV:-production}
+      - NEXT_PUBLIC_HUGINFLOW_SUPABASE_PROJECT_REF=${NEXT_PUBLIC_HUGINFLOW_SUPABASE_PROJECT_REF:-zmypzexefjbovuknjlid}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-https://app.huginflow.com}
       - NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL:-https://huginflow.com}
       - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
@@ -24,7 +28,6 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - WHATSAPP_API_URL_PROD=${WHATSAPP_API_URL_PROD}
       - WHATSAPP_API_TOKEN_PROD=${WHATSAPP_API_TOKEN_PROD}
-      - HUGINFLOW_WEBHOOK_URL_PROD=${HUGINFLOW_WEBHOOK_URL_PROD}
       - HUGINFLOW_WEBHOOK_URL_PROD=${HUGINFLOW_WEBHOOK_URL_PROD}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
 

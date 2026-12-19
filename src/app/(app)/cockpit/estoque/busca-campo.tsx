@@ -1,12 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { createClient } from '@/utils/supabase/client'
 import {
-  BUSCA_LIMITE,
   LOCAL_MIN_CHARS,
   SKU_MIN_CHARS,
-  ordenarPorCodigo,
   prioridadeCodigo,
   termoLivre,
 } from '@/lib/estoque/busca-cadastro.mjs'
@@ -20,15 +17,6 @@ export type BuscaItem = {
 
 const campoClasse =
   'w-full min-h-[52px] bg-[#0d1218] border border-[#ffffff14] rounded-xl px-3 py-2 text-base text-white placeholder-gray-500 focus:outline-none focus:border-[#2BAADF]/50 focus:ring-2 focus:ring-[#2BAADF]/25'
-
-type Consulta = {
-  data: BuscaItem[] | null
-  error: { message: string } | null
-}
-
-function curinga(term: string) {
-  return term.replace(/[%_\\]/g, '\\$&')
-}
 
 export function rotuloBusca(item: BuscaItem) {
   return `${item.codigo} — ${item.nome}`
@@ -82,13 +70,7 @@ export function EstoqueBuscaCampo({
   const seq = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null)
   const minimo = tipo === 'sku' ? SKU_MIN_CHARS : LOCAL_MIN_CHARS
-
-  const supabase = useCallback(() => {
-    if (!supabaseRef.current) supabaseRef.current = createClient()
-    return supabaseRef.current
-  }, [])
 
   const escolher = useCallback((item: BuscaItem) => {
     abortRef.current?.abort()
@@ -109,121 +91,53 @@ export function EstoqueBuscaCampo({
       if (t.length < minimo) return
       setBuscando(true)
       setErroConsulta('')
-      const db = supabase()
-      const prefixo = `${curinga(t)}%`
-      const contem = `%${curinga(t)}%`
-      const skuCols = 'id, codigo, nome, codigo_barras'
-      const ondas: Array<Array<() => PromiseLike<Consulta>>> =
-        tipo === 'sku'
-          ? [
-              [
-                () =>
-                  db
-                    .from('cad_skus')
-                    .select(skuCols)
-                    .eq('empresa_id', empresaId)
-                    .eq('codigo', t)
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-                () =>
-                  db
-                    .from('cad_skus')
-                    .select(skuCols)
-                    .eq('empresa_id', empresaId)
-                    .eq('codigo_barras', t)
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-              ],
-              [
-                () =>
-                  db
-                    .from('cad_skus')
-                    .select(skuCols)
-                    .eq('empresa_id', empresaId)
-                    .ilike('codigo', prefixo)
-                    .order('codigo')
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-                () =>
-                  db
-                    .from('cad_skus')
-                    .select(skuCols)
-                    .eq('empresa_id', empresaId)
-                    .ilike('codigo_barras', prefixo)
-                    .order('codigo')
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-              ],
-              [
-                () =>
-                  db
-                    .from('cad_skus')
-                    .select(skuCols)
-                    .eq('empresa_id', empresaId)
-                    .ilike('nome', contem)
-                    .order('codigo')
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-              ],
-            ]
-          : [
-              [
-                () =>
-                  db
-                    .from('cad_locais_estoque')
-                    .select('id, codigo, nome')
-                    .eq('empresa_id', empresaId)
-                    .eq('ativo', true)
-                    .eq('codigo', t)
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-              ],
-              [
-                () =>
-                  db
-                    .from('cad_locais_estoque')
-                    .select('id, codigo, nome')
-                    .eq('empresa_id', empresaId)
-                    .eq('ativo', true)
-                    .ilike('codigo', prefixo)
-                    .order('codigo')
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-              ],
-              [
-                () =>
-                  db
-                    .from('cad_locais_estoque')
-                    .select('id, codigo, nome')
-                    .eq('empresa_id', empresaId)
-                    .eq('ativo', true)
-                    .ilike('nome', contem)
-                    .order('codigo')
-                    .limit(BUSCA_LIMITE)
-                    .abortSignal(signal),
-              ],
-            ]
       try {
-        let lista: BuscaItem[] = []
-        for (const onda of ondas) {
-          const resultados = await Promise.all(onda.map((etapa) => etapa()))
-          if (atual !== seq.current || signal.aborted) return
-          const falha = resultados.find((res) => res.error)
-          if (falha?.error) {
-            setErroConsulta(falha.error.message)
-            setCandidatos([])
-            setAviso('')
-            return
-          }
-          const vistos = new Map<string, BuscaItem>()
-          for (const res of resultados) {
-            for (const row of (res.data ?? []) as BuscaItem[]) {
-              if (!vistos.has(row.id)) vistos.set(row.id, row)
-            }
-          }
-          lista = ordenarPorCodigo([...vistos.values()], term).slice(0, BUSCA_LIMITE)
-          if (lista.length > 0) break
+        const params = new URLSearchParams({ tipo, q: t })
+        const resposta = await fetch(`/api/estoque/busca-cadastro?${params.toString()}`, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal,
+        })
+        if (atual !== seq.current || signal.aborted) return
+        if (resposta.status === 401 || (resposta.redirected && resposta.url.includes('/login'))) {
+          setErroConsulta('Sessão expirada. Entre novamente para pesquisar.')
+          setCandidatos([])
+          setAviso('')
+          return
         }
+        if (resposta.status === 403) {
+          setErroConsulta('Sem permissão para pesquisar o cadastro de estoque.')
+          setCandidatos([])
+          setAviso('')
+          return
+        }
+        const corpo = (await resposta.json().catch(() => null)) as
+          | { itens?: BuscaItem[]; error?: string }
+          | null
+        if (atual !== seq.current || signal.aborted) return
+        if (!resposta.ok) {
+          setErroConsulta(
+            corpo?.error ||
+              (tipo === 'sku'
+                ? 'Não foi possível consultar o cadastro de produtos.'
+                : 'Não foi possível consultar os locais.'),
+          )
+          setCandidatos([])
+          setAviso('')
+          return
+        }
+        if (!corpo || !Array.isArray(corpo.itens)) {
+          setErroConsulta(
+            tipo === 'sku'
+              ? 'Não foi possível consultar o cadastro de produtos.'
+              : 'Não foi possível consultar os locais.',
+          )
+          setCandidatos([])
+          setAviso('')
+          return
+        }
+        const lista = corpo.itens
         if (atual !== seq.current || signal.aborted) return
         if (lista.length === 1) {
           escolher(lista[0])
@@ -266,7 +180,7 @@ export function EstoqueBuscaCampo({
         if (atual === seq.current) setBuscando(false)
       }
     },
-    [escolher, empresaId, minimo, supabase, tipo],
+    [escolher, minimo, tipo],
   )
 
   useEffect(() => {

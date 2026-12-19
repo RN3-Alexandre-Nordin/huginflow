@@ -63,6 +63,15 @@ export async function login(formData: FormData) {
 }
 
 export async function logout() {
+  const { encerrarSessaoNoLogout } = await import('@/app/(app)/cockpit/print-session-logout')
+  try {
+    await encerrarSessaoNoLogout()
+  } catch (error) {
+    console.error(
+      '[print-session] falha ao encerrar a sessão operacional no logoff',
+      error instanceof Error ? error.message : 'falha',
+    )
+  }
   const supabase = await createClient()
   await supabase.auth.signOut()
   redirect('/')

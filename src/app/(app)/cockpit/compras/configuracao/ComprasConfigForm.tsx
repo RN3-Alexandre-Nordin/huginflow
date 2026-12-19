@@ -27,6 +27,11 @@ const SECTIONS = [
     label: 'Planilha',
     hint: 'Layout usado na importação de pedidos',
   },
+  {
+    id: 'operacao',
+    label: 'Operação de impressão',
+    hint: 'Tempo sem atividade do operador',
+  },
 ] as const
 
 const inputClass =
@@ -37,6 +42,7 @@ export default function ComprasConfigForm({
   locais,
   fornecedores,
   config,
+  somenteLeitura = false,
 }: {
   grupos: Grupo[]
   locais: { id: string; codigo: string; nome: string }[]
@@ -58,7 +64,9 @@ export default function ComprasConfigForm({
     discrepancia_valor_pct: number | null
     discrepancia_grupo_id: string | null
     planilha_pedido_modelo?: string | null
+    inatividade_operador_minutos?: number | null
   } | null
+  somenteLeitura?: boolean
 }) {
   const [aba, setAba] = useState<(typeof SECTIONS)[number]['id']>('alcada')
   const [porCaixa, setPorCaixa] = useState(config?.recebimento_por_caixa ?? false)
@@ -90,7 +98,7 @@ export default function ComprasConfigForm({
         <p className="mb-2 px-1 text-[10px] font-black uppercase tracking-widest text-gray-600">
           Seções
         </p>
-        <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="tablist">
+        <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="tablist">
           {SECTIONS.map((item) => {
             const active = aba === item.id
             return (
@@ -113,6 +121,7 @@ export default function ComprasConfigForm({
           })}
         </nav>
       </div>
+      <fieldset disabled={somenteLeitura} className="min-w-0 border-0 p-0">
       <div className={aba === 'alcada' ? 'min-h-[16rem] space-y-4 p-5' : 'hidden'} role="tabpanel">
         <label className="flex items-center gap-2 text-sm text-gray-300">
           <input
@@ -357,19 +366,42 @@ export default function ComprasConfigForm({
           </span>
         </label>
       </div>
+      <div className={aba === 'operacao' ? 'min-h-[16rem] space-y-4 p-5' : 'hidden'} role="tabpanel">
+        <p className="text-xs text-gray-500">
+          A sessão de impressão será encerrada automaticamente após o período configurado sem
+          atividade do operador no HuginFlow.
+        </p>
+        <label className="block text-sm text-gray-300">
+          Tempo máximo de inatividade do operador (minutos)
+          <input
+            name="inatividade_operador_minutos"
+            type="number"
+            min={15}
+            max={480}
+            step={1}
+            required
+            defaultValue={config?.inatividade_operador_minutos ?? 120}
+            className={inputClass}
+          />
+          <span className="mt-1 block text-[11px] text-gray-500">De 15 a 480 minutos. O padrão é 120.</span>
+        </label>
+      </div>
+      </fieldset>
       <div className="px-5 pb-2">
         {erro ? <p className="text-sm text-red-400">{erro}</p> : null}
         {ok ? <p className="text-sm text-emerald-400">Configuração salva.</p> : null}
       </div>
-      <div className="flex justify-end border-t border-[#ffffff08] bg-[#0A0A0A]/90 px-6 py-4">
-        <button
-          type="submit"
-          disabled={pending}
-          className="rounded-xl bg-gradient-to-r from-[#2BAADF] to-[#1A8FBF] px-6 py-2.5 text-sm font-semibold text-white"
-        >
-          {pending ? 'Salvando…' : 'Salvar'}
-        </button>
-      </div>
+      {somenteLeitura ? null : (
+        <div className="flex justify-end border-t border-[#ffffff08] bg-[#0A0A0A]/90 px-6 py-4">
+          <button
+            type="submit"
+            disabled={pending}
+            className="rounded-xl bg-gradient-to-r from-[#2BAADF] to-[#1A8FBF] px-6 py-2.5 text-sm font-semibold text-white"
+          >
+            {pending ? 'Salvando…' : 'Salvar'}
+          </button>
+        </div>
+      )}
     </form>
   )
 }

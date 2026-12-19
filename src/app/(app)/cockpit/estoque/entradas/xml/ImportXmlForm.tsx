@@ -71,6 +71,23 @@ type LoteOverride = {
 
 type LinhaStatus = ItemEntradaValidado & { xml?: NfeXmlItem }
 
+type EfetivacaoModal =
+  | { status: 'processando'; itens: number }
+  | { status: 'sucesso'; numeroLote: string; numeroNfe: string; itens: number }
+  | { status: 'erro'; texto: string }
+
+function mensagemErroEfetivacao(raw: string | null | undefined): string {
+  const texto = (raw || '').trim()
+  if (!texto) return 'Não foi possível efetivar a entrada. Tente novamente.'
+  if (/DELETE requires a WHERE clause/i.test(texto)) {
+    return 'A gravação foi interrompida pela proteção do banco. Nenhum item foi efetivado. Tente novamente.'
+  }
+  if (/failed to fetch|networkerror|load failed/i.test(texto)) {
+    return 'A comunicação com o servidor falhou. Nenhum item foi efetivado. Verifique a conexão e tente novamente.'
+  }
+  return texto.replace(/^.*?(?:ERROR|error):\s*/i, '').replace(/\s+/g, ' ').trim() || texto
+}
+
 export function ImportXmlForm({
   fornecedores: fornecedoresIniciais,
   locais,
@@ -113,11 +130,14 @@ export function ImportXmlForm({
   const [novoNome, setNovoNome] = useState('')
   const [novoUmEstoque, setNovoUmEstoque] = useState('UN')
   const [novoFator, setNovoFator] = useState('1')
+  const [modalErro, setModalErro] = useState<string | null>(null)
 
   const [feedback, setFeedback] = useState<{
     tipo: 'sucesso' | 'erro' | 'aviso'
     texto: string
   } | null>(null)
+  const [efetivacaoModal, setEfetivacaoModal] = useState<EfetivacaoModal | null>(null)
+  const efetivando = efetivacaoModal?.status === 'processando'
 
   const refreshPreview = useCallback(
     (
@@ -126,29 +146,46 @@ export function ImportXmlForm({
       xml: string,
       local: string,
       lotes: Record<number, LoteOverride> = {},
+      avisoCadastro?: string,
     ) => {
       if (!pid || !xml || !local) return
       startTransition(async () => {
-        const res = await previewNfeLinhasAction({
-          pessoa_id: pid,
-          local_id: local,
-          xml_content: xml,
-          skuOverrides: overrides,
-          loteOverrides: lotes,
-        })
-        if ('error' in res && res.error) {
-          setFeedback({ tipo: 'erro', texto: res.error })
-          return
+        try {
+          const res = await previewNfeLinhasAction({
+            pessoa_id: pid,
+            local_id: local,
+            xml_content: xml,
+            skuOverrides: overrides,
+            loteOverrides: lotes,
+          })
+          if ('error' in res && res.error) {
+            setFeedback({
+              tipo: avisoCadastro ? 'aviso' : 'erro',
+              texto: avisoCadastro
+                ? `${avisoCadastro} A revalidação da linha falhou: ${res.error}. O cadastro já foi gravado; não crie o SKU de novo.`
+                : res.error,
+            })
+            return
+          }
+          const parsed = res.parsed!
+          const itensXml = parsed.itens
+          const val = res.validacao!
+          setLinhas(
+            val.itens.map((it) => ({
+              ...it,
+              xml: itensXml.find((x) => x.linha === it.linha),
+            })),
+          )
+          if (avisoCadastro) setFeedback({ tipo: 'sucesso', texto: avisoCadastro })
+        } catch (err) {
+          const texto = err instanceof Error ? err.message : 'Falha inesperada ao revalidar.'
+          setFeedback({
+            tipo: avisoCadastro ? 'aviso' : 'erro',
+            texto: avisoCadastro
+              ? `${avisoCadastro} A revalidação da linha falhou: ${texto}. O cadastro já foi gravado; não crie o SKU de novo.`
+              : texto,
+          })
         }
-        const parsed = res.parsed!
-        const itensXml = parsed.itens
-        const val = res.validacao!
-        setLinhas(
-          val.itens.map((it) => ({
-            ...it,
-            xml: itensXml.find((x) => x.linha === it.linha),
-          })),
-        )
       })
     },
     [],
@@ -322,6 +359,7 @@ export function ImportXmlForm({
   }, [resolvendoLinha, conversaoLinha])
 
   function abrirResolver(linha: number, xmlItem?: NfeXmlItem) {
+    setModalErro(null)
     setResolvendoLinha(linha)
     setModoNovoSku(false)
     setSkuPick(skuOverrides[linha] || '')
@@ -353,113 +391,210 @@ export function ImportXmlForm({
   }
 
   function handleVincularSku() {
-    if (resolvendoLinha == null || !skuPick || !pessoaId || !parsedData) return
+    setModalErro(null)
+    if (resolvendoLinha == null || !parsedData) {
+      setModalErro('Não foi possível identificar a linha do XML.')
+      return
+    }
+    if (!pessoaId) {
+      setModalErro('Confirme o fornecedor antes de gravar o de-para.')
+      return
+    }
+    if (!skuPick) {
+      setModalErro('Selecione o SKU interno.')
+      return
+    }
     const xmlItem = parsedData.itens.find((i) => i.linha === resolvendoLinha)
+    if (!xmlItem?.codigo_parceiro) {
+      setModalErro('Código do fornecedor ausente neste item.')
+      return
+    }
+    const linha = resolvendoLinha
     startTransition(async () => {
-      const res = await vincularDeparaNfeAction({
-        pessoa_id: pessoaId,
-        codigo_parceiro: xmlItem?.codigo_parceiro || '',
-        sku_id: skuPick,
-        descricao_parceiro: xmlItem?.descricao_parceiro,
-      })
-      if ('error' in res && res.error) {
-        setFeedback({ tipo: 'erro', texto: res.error })
-        return
+      try {
+        const res = await vincularDeparaNfeAction({
+          pessoa_id: pessoaId,
+          codigo_parceiro: xmlItem.codigo_parceiro,
+          sku_id: skuPick,
+          descricao_parceiro: xmlItem.descricao_parceiro,
+        })
+        if ('error' in res && res.error) {
+          setModalErro(res.error)
+          return
+        }
+        const next = { ...skuOverrides, [linha]: skuPick }
+        setSkuOverrides(next)
+        setModalErro(null)
+        setResolvendoLinha(null)
+        refreshPreview(pessoaId, next, xmlContent, localId, loteOverrides, 'De-para gravado. Linha revalidada.')
+      } catch (err) {
+        setModalErro(err instanceof Error ? err.message : 'Falha inesperada ao gravar o de-para.')
       }
-      const next = { ...skuOverrides, [resolvendoLinha]: skuPick }
-      setSkuOverrides(next)
-      setResolvendoLinha(null)
-      setFeedback({ tipo: 'sucesso', texto: 'De-para gravado. Linha resolvida.' })
-      refreshPreview(pessoaId, next, xmlContent, localId, loteOverrides)
     })
   }
 
   function handleCriarSku() {
-    if (resolvendoLinha == null || !pessoaId || !parsedData) return
+    setModalErro(null)
+    if (resolvendoLinha == null || !parsedData) {
+      setModalErro('Não foi possível identificar a linha do XML.')
+      return
+    }
+    if (!pessoaId) {
+      setModalErro('Confirme o fornecedor antes de criar o SKU.')
+      return
+    }
     const xmlItem = parsedData.itens.find((i) => i.linha === resolvendoLinha)
-    if (!xmlItem) return
-
+    if (!xmlItem) {
+      setModalErro('Item do XML não encontrado.')
+      return
+    }
+    if (!novoCodigo.trim()) {
+      setModalErro('Informe o código do SKU.')
+      return
+    }
+    if (!novoNome.trim()) {
+      setModalErro('Informe o nome do SKU.')
+      return
+    }
     const uOrigem = xmlItem.unidade_origem
     const uEstoque = novoUmEstoque.trim().toUpperCase()
+    if (!uEstoque) {
+      setModalErro('Confirme a unidade de estoque.')
+      return
+    }
+    if (uOrigem.toUpperCase() !== uEstoque && !(Number(novoFator) > 0)) {
+      setModalErro('Informe o fator de conversão (UM da NF-e → UM de estoque).')
+      return
+    }
+    const linha = resolvendoLinha
     startTransition(async () => {
-      const res = await criarSkuFromNfeAction({
-        pessoa_id: pessoaId,
-        codigo_parceiro: xmlItem.codigo_parceiro,
-        descricao_parceiro: novoNome || xmlItem.descricao_parceiro,
-        unidade_origem: uOrigem,
-        unidade_estoque: uEstoque,
-        fator_conversao: uOrigem !== uEstoque ? Number(novoFator) : 1,
-        ncm: xmlItem.ncm,
-        cest: xmlItem.cest,
-        codigo_barras: xmlItem.codigo_barras,
-        valor_unitario: xmlItem.valor_unitario,
-        codigo_sku: novoCodigo,
-      })
-      if ('error' in res && res.error) {
-        setFeedback({ tipo: 'erro', texto: res.error })
-        return
+      try {
+        const res = await criarSkuFromNfeAction({
+          pessoa_id: pessoaId,
+          codigo_parceiro: xmlItem.codigo_parceiro,
+          descricao_parceiro: novoNome || xmlItem.descricao_parceiro,
+          unidade_origem: uOrigem,
+          unidade_estoque: uEstoque,
+          fator_conversao: uOrigem.toUpperCase() !== uEstoque ? Number(novoFator) : 1,
+          ncm: xmlItem.ncm,
+          cest: xmlItem.cest,
+          codigo_barras: xmlItem.codigo_barras,
+          valor_unitario: xmlItem.valor_unitario,
+          codigo_sku: novoCodigo,
+        })
+        if ('error' in res && res.error) {
+          setModalErro(res.error)
+          return
+        }
+        if (!res.sku?.id) {
+          setModalErro('A gravação não confirmou o SKU criado.')
+          return
+        }
+        const skuId = res.sku.id
+        const next = { ...skuOverrides, [linha]: skuId }
+        setSkuOverrides(next)
+        setSkuOptions((prev) => [
+          {
+            id: skuId,
+            codigo: String(res.sku.codigo),
+            nome: String(res.sku.nome),
+            unidade_estoque: String(res.sku.unidade_estoque),
+          },
+          ...prev,
+        ])
+        setModalErro(null)
+        setResolvendoLinha(null)
+        setModoNovoSku(false)
+        refreshPreview(
+          pessoaId,
+          next,
+          xmlContent,
+          localId,
+          loteOverrides,
+          `SKU ${res.sku.codigo} criado e vinculado.`,
+        )
+      } catch (err) {
+        setModalErro(err instanceof Error ? err.message : 'Falha inesperada ao gravar o SKU.')
       }
-      const skuId = res.sku!.id as string
-      const next = { ...skuOverrides, [resolvendoLinha]: skuId }
-      setSkuOverrides(next)
-      setSkuOptions((prev) => [
-        {
-          id: skuId,
-          codigo: String(res.sku!.codigo),
-          nome: String(res.sku!.nome),
-          unidade_estoque: String(res.sku!.unidade_estoque),
-        },
-        ...prev,
-      ])
-      setResolvendoLinha(null)
-      setModoNovoSku(false)
-      setFeedback({ tipo: 'sucesso', texto: `SKU ${res.sku!.codigo} criado e vinculado.` })
-      refreshPreview(pessoaId, next, xmlContent, localId, loteOverrides)
     })
   }
 
   function handleEfetivar() {
+    if (efetivando || efetivacaoModal?.status === 'sucesso') return
     if (!parsedData || !xmlContent || !pessoaId || !localId) return
     const pendentes = linhas.filter((l) => l.status === 'erro')
     if (pendentes.length > 0) {
-      setFeedback({
-        tipo: 'erro',
+      setEfetivacaoModal({
+        status: 'erro',
         texto: `Ainda há ${pendentes.length} linha(s) sem resolução. Vincule ou cadastre o SKU.`,
       })
       return
     }
     if (nfeDuplicada) {
-      setFeedback({
-        tipo: 'erro',
+      setEfetivacaoModal({
+        status: 'erro',
         texto: 'Chave de NF-e já utilizada em outro lote. Não é possível efetivar duplicata.',
       })
       return
     }
 
+    const itens = linhas.length
+    const numeroNfe = parsedData.numeroNfe || '—'
+    setEfetivacaoModal({ status: 'processando', itens })
+
     startTransition(async () => {
-      const res = await criarEntradaNfeXmlAction({
-        pessoa_id: pessoaId,
-        local_id: localId,
-        xml_content: xmlContent,
-        documento: parsedData.numeroNfe ? `NF-e ${parsedData.numeroNfe}` : undefined,
-        observacao: parsedData.fornecedorNome
-          ? `Emitente: ${parsedData.fornecedorNome}`
-          : undefined,
-        justificativaGeral,
-        nfe_xml_nome: nomeArquivo || undefined,
-        skuOverrides,
-        loteOverrides,
-      })
-      if ('error' in res) {
-        setFeedback({ tipo: 'erro', texto: res.error || 'Erro desconhecido.' })
-        return
-      }
-      if (res.sucesso && res.loteId) {
-        router.push(`/cockpit/estoque/entradas/${res.loteId}`)
-      } else {
-        setFeedback({ tipo: 'erro', texto: res.mensagem || 'Falha ao efetivar.' })
+      try {
+        const res = await criarEntradaNfeXmlAction({
+          pessoa_id: pessoaId,
+          local_id: localId,
+          xml_content: xmlContent,
+          documento: parsedData.numeroNfe ? `NF-e ${parsedData.numeroNfe}` : undefined,
+          observacao: parsedData.fornecedorNome
+            ? `Emitente: ${parsedData.fornecedorNome}`
+            : undefined,
+          justificativaGeral,
+          nfe_xml_nome: nomeArquivo || undefined,
+          skuOverrides,
+          loteOverrides,
+        })
+        if ('error' in res) {
+          setEfetivacaoModal({
+            status: 'erro',
+            texto: mensagemErroEfetivacao(res.error),
+          })
+          return
+        }
+        if (res.sucesso && res.loteId) {
+          setEfetivacaoModal({
+            status: 'sucesso',
+            numeroLote: res.numero || res.loteId,
+            numeroNfe,
+            itens: res.itensValidos || itens,
+          })
+          return
+        }
+        setEfetivacaoModal({
+          status: 'erro',
+          texto: mensagemErroEfetivacao(res.mensagem || res.erroResumo),
+        })
+      } catch (err) {
+        setEfetivacaoModal({
+          status: 'erro',
+          texto: mensagemErroEfetivacao(
+            err instanceof Error ? err.message : 'Falha inesperada ao efetivar a entrada.',
+          ),
+        })
       }
     })
+  }
+
+  function fecharModalEfetivacao() {
+    if (efetivacaoModal?.status === 'processando') return
+    if (efetivacaoModal?.status === 'sucesso') {
+      router.push('/cockpit/estoque/entradas')
+      return
+    }
+    setEfetivacaoModal(null)
   }
 
   const podeEfetivar =
@@ -961,17 +1096,18 @@ export function ImportXmlForm({
           <button
             type="button"
             onClick={() => router.push('/cockpit/estoque/entradas')}
-            className="px-4 py-2.5 rounded-xl text-xs text-gray-400 hover:text-white border border-[#ffffff10]"
+            disabled={efetivando}
+            className="px-4 py-2.5 rounded-xl text-xs text-gray-400 hover:text-white border border-[#ffffff10] disabled:opacity-40"
           >
             Cancelar
           </button>
           <button
             type="button"
             onClick={handleEfetivar}
-            disabled={isPending || !podeEfetivar}
+            disabled={isPending || efetivando || !podeEfetivar}
             className="px-6 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-[#2BAADF] to-[#1A8FBF] text-white disabled:opacity-40 flex items-center gap-2"
           >
-            {isPending ? (
+            {isPending || efetivando ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <CheckCircle2 className="h-4 w-4" />
@@ -1037,6 +1173,13 @@ export function ImportXmlForm({
               </button>
             </div>
 
+            {modalErro ? (
+              <div className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{modalErro}</span>
+              </div>
+            ) : null}
+
             {!modoNovoSku ? (
               <div className="space-y-3">
                 <SearchableSelect
@@ -1054,9 +1197,10 @@ export function ImportXmlForm({
                   type="button"
                   onClick={handleVincularSku}
                   disabled={!skuPick || isPending}
-                  className="rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
                 >
-                  Gravar de-para e resolver
+                  {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {isPending ? 'Gravando…' : 'Gravar de-para e resolver'}
                 </button>
               </div>
             ) : (
@@ -1132,9 +1276,10 @@ export function ImportXmlForm({
                   type="button"
                   onClick={handleCriarSku}
                   disabled={isPending || !novoNome.trim()}
-                  className="md:col-span-2 rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                  className="md:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
                 >
-                  Criar SKU + de-para e resolver
+                  {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {isPending ? 'Gravando…' : 'Criar SKU + de-para e resolver'}
                 </button>
               </div>
             )}
@@ -1219,6 +1364,94 @@ export function ImportXmlForm({
                 }
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {efetivacaoModal && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="efetivar-entrada-titulo"
+            className="w-full max-w-md space-y-4 rounded-xl border border-[#2BAADF]/25 bg-[#111111] p-5 shadow-2xl"
+          >
+            {efetivacaoModal.status === 'processando' ? (
+              <>
+                <div className="flex items-start gap-3">
+                  <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-[#2BAADF]" />
+                  <div>
+                    <p id="efetivar-entrada-titulo" className="text-sm font-semibold text-white">
+                      Efetivando entrada
+                    </p>
+                    <p className="mt-1 text-xs text-gray-400">
+                      Gravando {efetivacaoModal.itens} item(ns) da NF-e. Aguarde a conclusão.
+                    </p>
+                  </div>
+                </div>
+              </>
+            ) : efetivacaoModal.status === 'sucesso' ? (
+              <>
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                  <div>
+                    <p id="efetivar-entrada-titulo" className="text-sm font-semibold text-white">
+                      Entrada efetivada
+                    </p>
+                    <p className="mt-1 text-xs text-gray-400">
+                      A NF-e foi gravada no estoque.
+                    </p>
+                  </div>
+                </div>
+                <dl className="space-y-2 rounded-xl border border-[#ffffff10] bg-[#0A0A0A] p-3 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-gray-500">Lote</dt>
+                    <dd className="font-semibold text-white">{efetivacaoModal.numeroLote}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-gray-500">NF-e</dt>
+                    <dd className="font-semibold text-white">{efetivacaoModal.numeroNfe}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-gray-500">Itens efetivados</dt>
+                    <dd className="font-semibold text-white">{efetivacaoModal.itens}</dd>
+                  </div>
+                </dl>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={fecharModalEfetivacao}
+                    className="rounded-xl bg-gradient-to-r from-[#2BAADF] to-[#1A8FBF] px-5 py-2 text-xs font-semibold text-white"
+                  >
+                    OK
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-start gap-3">
+                  <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+                  <div>
+                    <p id="efetivar-entrada-titulo" className="text-sm font-semibold text-white">
+                      Não foi possível efetivar
+                    </p>
+                    <p className="mt-1 text-xs text-red-300">{efetivacaoModal.texto}</p>
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={fecharModalEfetivacao}
+                    className="rounded-xl bg-gradient-to-r from-[#2BAADF] to-[#1A8FBF] px-5 py-2 text-xs font-semibold text-white"
+                  >
+                    OK
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

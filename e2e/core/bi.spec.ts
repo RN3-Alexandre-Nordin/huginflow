@@ -4,24 +4,25 @@ import { hideDevOverlays } from '../helpers/overlays'
 
 test.describe.configure({ mode: 'serial' })
 
+const OMNI_SLUGS = ['omni-fila', 'omni-sla', 'omni-volume', 'omni-heatmap']
+
 test.describe('Relatórios e Analytics', () => {
-  test('[UI-BI-01] Relatórios carregam KPIs, série e heatmap do tenant', async ({ page }) => {
+  test('[UI-BI-01] Relatórios do Omni e do Workflow abrem do catálogo sem erro', async ({ page }) => {
     await resetUi(page)
     await ensureAuthenticated(page)
     await page.goto('/cockpit/relatorios', { waitUntil: 'domcontentloaded' })
     await hideDevOverlays(page)
 
-    await expect(page.getByTestId('reports-page')).toBeVisible()
-    await expect(page.getByTestId('reports-kpi-open')).toBeVisible()
-    await expect(page.getByTestId('reports-kpi-unassigned')).toBeVisible()
-    await expect(page.getByTestId('reports-kpi-first-response')).toBeVisible()
-    await expect(page.getByTestId('reports-kpi-resolution')).toBeVisible()
-    await expect(page.getByTestId('reports-daily-chart')).toBeVisible()
-    await expect(page.getByTestId('reports-heatmap')).toBeVisible()
+    await expect(page.getByTestId('reports-hub')).toBeVisible()
+    await expect(page.getByTestId('report-card-omni-fila')).toBeVisible()
+    await expect(page.getByTestId('report-card-wf-receita')).toBeVisible()
 
-    const departmentFilter = page.getByTestId('reports-department-filter')
-    await expect(departmentFilter).toBeVisible()
-    await departmentFilter.selectOption('')
-    await expect(page.getByTestId('reports-error')).toHaveCount(0)
+    for (const slug of OMNI_SLUGS) {
+      await page.goto(`/cockpit/relatorios/${slug}`, { waitUntil: 'domcontentloaded' })
+      await hideDevOverlays(page)
+      await expect(page.getByTestId(`report-page-${slug}`)).toBeVisible()
+      await expect(page.locator('table').first()).toBeVisible()
+      await expect(page.getByTestId('report-error')).toHaveCount(0)
+    }
   })
 })

@@ -9,14 +9,19 @@ import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import HistoricoRecebimentos from '../HistoricoRecebimentos'
 
-export const metadata = { title: 'Histórico de recebimentos | HuginFlow' }
+export const metadata = { title: 'Consulta de recebimento | HuginFlow' }
+
+const RETORNO = ['fornecedor', 'data', 'solicitante', 'status', 'q', 'tipo'] as const
 
 export default async function HistoricoRecebimentosPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
   const { id } = await params
+  const filtrosLista = await searchParams
   const me = await getMyProfile()
   const isSuper = me?.role_global === 'superadmin'
   const permitido =
@@ -25,6 +30,16 @@ export default async function HistoricoRecebimentosPage({
       (me.empresa_id &&
         (await empresaHasAddon(me.empresa_id, 'compras')) &&
         hasPermission(me, 'compras_pedidos', 'view')))
+  const podeImprimir =
+    !!me &&
+    (isSuper ||
+      hasPermission(me, 'compras_conferencia', 'create') ||
+      hasPermission(me, 'compras_conferencia', 'edit'))
+  const podeReverter =
+    !!me &&
+    (isSuper ||
+      hasPermission(me, 'compras_conferencia', 'delete') ||
+      hasPermission(me, 'compras_conferencia', 'edit'))
 
   if (!permitido || !me?.empresa_id) {
     return (
@@ -54,8 +69,21 @@ export default async function HistoricoRecebimentosPage({
     .eq('pedido_id', pedido.id)
     .eq('empresa_id', me.empresa_id)
 
+  const { count: caixasCount, error: caixasError } = await supabase
+    .from('com_caixas')
+    .select('id', { count: 'exact', head: true })
+    .eq('empresa_id', me.empresa_id)
+    .eq('pedido_id', pedido.id)
+    .neq('status', 'cancelada')
+
   const lead = pedido.fornecedor as { nome?: string } | { nome?: string }[] | null
   const fornecedor = Array.isArray(lead) ? lead[0]?.nome : lead?.nome
+  const retorno = new URLSearchParams()
+  for (const chave of RETORNO) {
+    const valor = filtrosLista[chave]
+    if (typeof valor === 'string' && valor) retorno.set(chave, valor)
+  }
+  const voltar = `/cockpit/compras/pedidos${retorno.size ? `?${retorno.toString()}` : ''}`
   const totais = (itens || []).reduce<Record<string, { pedido: number; recebido: number }>>((acc, item) => {
     const unidade = item.unidade || '—'
     const atual = acc[unidade] || { pedido: 0, recebido: 0 }
@@ -67,16 +95,16 @@ export default async function HistoricoRecebimentosPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="sticky top-0 z-30 flex items-center justify-between gap-3 bg-[#0A0A0A]/95 py-2">
         <div>
-          <p className="text-xs uppercase tracking-widest text-gray-500">Histórico de recebimentos</p>
-          <h1 className="text-xl font-semibold text-white">Histórico de recebimentos</h1>
+          <p className="text-xs uppercase tracking-widest text-gray-500">Recebimento</p>
+          <h1 className="text-xl font-semibold text-white">Consulta de recebimento</h1>
           <p className="text-sm text-gray-500">
             {pedido.numero} · {fornecedor || '—'} · {PEDIDO_STATUS_LABEL[pedido.status] || pedido.status}
           </p>
         </div>
-        <Link href={`/cockpit/compras/pedidos/${pedido.id}`} className="text-sm text-[#2BAADF]">
-          Voltar ao pedido
+        <Link href={voltar} className="text-sm text-[#2BAADF]">
+          Voltar à lista de pedidos
         </Link>
       </div>
 
@@ -102,7 +130,7 @@ export default async function HistoricoRecebimentosPage({
                 className="rounded-2xl border border-[#ffffff0a] bg-[#111111] px-4 py-3"
               >
                 <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-500">
-                  Comercial · {unidade}
+                  {unidade}
                 </p>
                 <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
                   {indicadores.map((item) => (
@@ -115,10 +143,22 @@ export default async function HistoricoRecebimentosPage({
               </div>
             )
           })}
+          {caixasError ? (
+            <p className="text-xs text-amber-200">Quantidade de caixas indisponível.</p>
+          ) : caixasCount ? (
+            <p className="text-xs text-gray-400">
+              Caixas: <span className="font-semibold text-white">{caixasCount}</span>
+            </p>
+          ) : null}
         </div>
       )}
 
-      <HistoricoRecebimentos pedidoId={pedido.id} />
+      <HistoricoRecebimentos
+        pedidoId={pedido.id}
+        pedidoNumero={pedido.numero}
+        podeImprimir={podeImprimir}
+        podeReverter={podeReverter}
+      />
     </div>
   )
 }

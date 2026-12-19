@@ -49,19 +49,15 @@ export async function proxy(request: NextRequest) {
   try {
     supabaseUrl = getServerSupabaseUrl()
     supabaseKey = getServerSupabaseAnonKey()
-  } catch {
-    supabaseUrl = ''
-    supabaseKey = ''
-  }
-
-  if (!supabaseUrl || !supabaseKey) {
-    if (isPublicRoute) {
-      return NextResponse.next()
-    }
-    return new NextResponse(
-      'Configuração incompleta: defina NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY no build (GitHub Secrets) e gere a imagem de novo.',
-      { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } },
-    )
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : '[supabase-env] Configuração Supabase inválida. A requisição foi interrompida.'
+    return new NextResponse(message, {
+      status: 503,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    })
   }
 
   // ─── ROTAS DE AUTENTICAÇÃO (Supabase Session) ────────────────────────────

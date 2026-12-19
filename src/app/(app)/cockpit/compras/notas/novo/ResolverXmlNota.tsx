@@ -12,6 +12,7 @@ export default function ResolverXmlNota({
   linha,
   skuOptions,
   pending,
+  erro,
   onBuscar,
   onVincular,
   onCriar,
@@ -20,6 +21,7 @@ export default function ResolverXmlNota({
   linha: LinhaXmlNota
   skuOptions: SkuOpt[]
   pending: boolean
+  erro?: string | null
   onBuscar: (termo: string) => void
   onVincular: (skuId: string) => void
   onCriar: (input: { codigo: string; nome: string; unidadeEstoque: string; fator: string }) => void
@@ -40,6 +42,9 @@ export default function ResolverXmlNota({
         Resolver item #{linha.linha} — {linha.codigo_parceiro}
       </p>
       <p className="text-[11px] text-gray-400">{linha.descricao}</p>
+      {erro ? (
+        <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">{erro}</p>
+      ) : null}
       <div className="flex gap-2">
         <button
           type="button"
@@ -88,7 +93,7 @@ export default function ResolverXmlNota({
             onClick={() => onVincular(skuPick)}
             className="rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
           >
-            Gravar de-para e resolver
+            {pending ? 'Gravando…' : 'Gravar de-para e resolver'}
           </button>
         </div>
       ) : (
@@ -155,7 +160,7 @@ export default function ResolverXmlNota({
             onClick={() => onCriar({ codigo, nome, unidadeEstoque: umEstoque, fator })}
             className="rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40 md:col-span-2"
           >
-            Criar SKU + de-para e resolver
+            {pending ? 'Gravando…' : 'Criar SKU + de-para e resolver'}
           </button>
         </div>
       )}
