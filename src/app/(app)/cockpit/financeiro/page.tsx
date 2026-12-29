@@ -2,11 +2,15 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 import { getMyProfile } from "@/app/(app)/cockpit/actions"
 import { isRn3SuperAdmin } from "@/utils/permissions"
-import { ArrowRight, Plus, List, FileText } from "lucide-react"
+import { Plus, List, FileText } from "lucide-react"
 import { getFinanceDashboard } from "./actions"
-import { formatBRL } from "@/lib/finance/format"
 import { createClient } from "@/utils/supabase/server"
 import EmpresaSearchSelect from "@/components/EmpresaSearchSelect"
+import DashboardCardNumerico from "@/components/dashboard/DashboardCardNumerico"
+import DashboardListagemTabular from "@/components/dashboard/DashboardListagemTabular"
+import { listarMetadadosCatalogoFinanceiroDashboard } from "@/lib/dashboard/catalog"
+import { mapearPayloadFinanceiro } from "@/lib/dashboard/providers"
+import { formatBRL } from "@/lib/finance/format"
 
 export const metadata = { title: "Financeiro | HuginFlow" }
 
@@ -29,17 +33,20 @@ export default async function FinanceiroPage(props: {
     ? await supabase.from("empresas").select("id, nome").eq("ativo", true).order("nome")
     : { data: null }
 
-  const dashboard =
-    !isSuperAdmin || empresaFilter
-      ? await getFinanceDashboard(empresaFilter)
+  const consulta = empresaFilter ? await getFinanceDashboard(empresaFilter) : null
+  const mapeado =
+    consulta?.ok === true
+      ? mapearPayloadFinanceiro(consulta.data, listarMetadadosCatalogoFinanceiroDashboard())
       : null
-
-  const cards = [
-    { label: "Total em aberto", value: dashboard?.total_aberto ?? 0, accent: "#2BAADF" },
-    { label: "Vencido", value: dashboard?.total_vencido ?? 0, accent: "#ef4444" },
-    { label: "A vencer (7 dias)", value: dashboard?.total_a_vencer_7_dias ?? 0, accent: "#E8A317" },
-    { label: "Recebido (30 dias)", value: dashboard?.total_recebido_periodo ?? 0, accent: "#80B828" },
-  ]
+  const indicadores =
+    mapeado && !("error" in mapeado) ? mapeado.componentes : null
+  const erroIndicadores =
+    consulta && consulta.ok === false
+      ? consulta.error
+      : mapeado && "error" in mapeado
+        ? mapeado.error
+        : null
+  const catalogoFinanceiro = listarMetadadosCatalogoFinanceiroDashboard()
 
   const contasHref = empresaFilter
     ? `/cockpit/financeiro/contas?empresa=${empresaFilter}`
@@ -100,57 +107,82 @@ export default async function FinanceiroPage(props: {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {cards.map((card, index) => (
-          <div
-            key={card.label}
-            data-testid={[
-              "finance-kpi-total-open",
-              "finance-kpi-overdue",
-              "finance-kpi-due-seven-days",
-              "finance-kpi-received",
-            ][index]}
-            className="bg-[#111111] border border-[#ffffff0a] rounded-2xl p-6 relative overflow-hidden group hover:border-[#ffffff15] transition-all"
-          >
-            <div
-              className="absolute -top-8 -right-8 w-24 h-24 rounded-full opacity-[0.06] pointer-events-none"
-              style={{ background: `radial-gradient(circle, ${card.accent} 0%, transparent 70%)` }}
-            />
-            <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-2">{card.label}</p>
-            <p className="text-2xl font-extrabold text-white tracking-tight">{formatBRL(card.value)}</p>
+      {empresaFilter && (
+        <div className="space-y-4" data-testid="finance-indicadores">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {catalogoFinanceiro
+              .filter((item) => item.codigo !== "FIN-08")
+              .map((item) => {
+                const resultado = indicadores?.find((atual) => atual.codigo === item.codigo)
+                const valor =
+                  resultado?.tipo === "indicador" && typeof resultado.valor === "number"
+                    ? resultado.valor
+                    : undefined
+                const estado = erroIndicadores
+                  ? "indisponivel"
+                  : valor == null
+                    ? "indisponivel"
+                    : "ok"
+                return (
+                  <div
+                    key={item.codigo}
+                    data-testid={
+                      {
+                        "FIN-01": "finance-kpi-total-open",
+                        "FIN-02": "finance-kpi-overdue",
+                        "FIN-03": "finance-kpi-due-seven-days",
+                        "FIN-04": "finance-kpi-received",
+                        "FIN-05": "finance-kpi-open-count",
+                        "FIN-06": "finance-kpi-overdue-count",
+                        "FIN-07": "finance-kpi-paid-count",
+                      }[item.codigo]
+                    }
+                  >
+                    <DashboardCardNumerico
+                      codigo={item.codigo}
+                      nome={item.nome}
+                      descricao={item.descricao}
+                      estado={estado}
+                      valor={estado === "ok" ? valor : undefined}
+                      formatoValor={item.formatoValor}
+                      error={erroIndicadores ?? undefined}
+                    />
+                  </div>
+                )
+              })}
           </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-[#111111] border border-[#ffffff0a] rounded-xl p-5">
-          <p className="text-xs text-gray-500 uppercase tracking-widest font-bold mb-1">Contas abertas</p>
-          <p className="text-3xl font-bold text-white">{dashboard?.qtd_contas_abertas ?? 0}</p>
-        </div>
-        <div className="bg-[#111111] border border-[#ffffff0a] rounded-xl p-5">
-          <p className="text-xs text-gray-500 uppercase tracking-widest font-bold mb-1">Vencidas</p>
-          <p className="text-3xl font-bold text-red-400">{dashboard?.qtd_contas_vencidas ?? 0}</p>
-        </div>
-        <div className="bg-[#111111] border border-[#ffffff0a] rounded-xl p-5">
-          <p className="text-xs text-gray-500 uppercase tracking-widest font-bold mb-1">Quitadas</p>
-          <p className="text-3xl font-bold text-[#80B828]">{dashboard?.qtd_contas_pagas ?? 0}</p>
-        </div>
-      </div>
-
-      {dashboard?.por_tipo && Object.keys(dashboard.por_tipo).length > 0 && (
-        <div className="bg-[#111111] border border-[#ffffff0a] rounded-2xl p-6">
-          <h3 className="text-sm font-bold text-white mb-4 flex items-center gap-2">
-            Saldo em aberto por tipo
-            <ArrowRight className="w-4 h-4 text-gray-600" />
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {Object.entries(dashboard.por_tipo).map(([tipo, valor]) => (
-              <div key={tipo} className="bg-[#0A0A0A] border border-[#ffffff08] rounded-xl px-4 py-3 flex justify-between items-center">
-                <span className="text-sm text-gray-400 capitalize">{tipo}</span>
-                <span className="text-sm font-bold text-white">{formatBRL(valor)}</span>
-              </div>
-            ))}
-          </div>
+          {(() => {
+            const fin08 = catalogoFinanceiro.find((item) => item.codigo === "FIN-08")
+            const resultado = indicadores?.find((atual) => atual.codigo === "FIN-08")
+            const registros =
+              resultado?.tipo === "lista"
+                ? resultado.registros.map((registro) => ({
+                    tipo: registro.tipo,
+                    saldo_aberto:
+                      typeof registro.saldo_aberto === "number"
+                        ? formatBRL(registro.saldo_aberto)
+                        : registro.saldo_aberto,
+                  }))
+                : undefined
+            return (
+              <DashboardListagemTabular
+                codigo="FIN-08"
+                nome={fin08?.nome ?? "Saldo em aberto por tipo de conta"}
+                estado={
+                  erroIndicadores
+                    ? "indisponivel"
+                    : registros
+                      ? registros.length
+                        ? "ok"
+                        : "vazio"
+                      : "indisponivel"
+                }
+                registros={registros}
+                error={erroIndicadores ?? undefined}
+                limiteRegistros={fin08?.limiteRegistros}
+              />
+            )
+          })()}
         </div>
       )}
     </div>

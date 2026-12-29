@@ -94,6 +94,41 @@ export async function transicionarStatusRequisicaoAction(
   return { sucesso: true, novoStatus: transicao.status || novoStatus }
 }
 
+export async function iniciarSeparacaoRequisicaoAction(requisicaoId: string) {
+  const me = await getMyProfile()
+  const isSuperAdmin = me?.role_global === 'superadmin'
+
+  const canAtender =
+    isSuperAdmin ||
+    hasPermission(me, 'estoque_atendimento', 'create') ||
+    hasPermission(me, 'estoque_atendimento', 'edit') ||
+    hasPermission(me, 'estoque', 'edit')
+
+  if (!canAtender) {
+    return { error: 'Sem permissão para iniciar a separação desta requisição.' }
+  }
+
+  const empresaId = me?.empresa_id ?? ''
+  if (!empresaId || !me?.id) return { error: 'Empresa não identificada.' }
+
+  const supabase = await createClient()
+  const { data: transicao, error } = await supabase.rpc('est_transicionar_requisicao', {
+    p_empresa_id: empresaId,
+    p_requisicao_id: requisicaoId,
+    p_intencao: 'iniciar_separacao',
+  })
+
+  if (error || !transicao?.sucesso) {
+    return { error: transicao?.mensagem || error?.message || 'Falha ao iniciar a separação.' }
+  }
+
+  revalidatePath(LIST_PATH)
+  revalidatePath(`${LIST_PATH}/${requisicaoId}`)
+  revalidatePath('/cockpit/estoque')
+
+  return { sucesso: true, novoStatus: transicao.status || 'em_separacao', idempotente: Boolean(transicao.idempotente) }
+}
+
 export async function atenderRequisicaoAction(
   requisicaoId: string,
   localBaixaId?: string,
