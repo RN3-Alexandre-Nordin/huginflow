@@ -36,12 +36,23 @@ function grupoAcesso(value: unknown): DashUsuarioAlvo['grupos_acesso'] {
   }
 }
 
-async function contextoSessaoHome() {
+type ContextoSessaoHome =
+  | { error: string }
+  | { superadmin: true }
+  | {
+      me: NonNullable<Awaited<ReturnType<typeof getMyProfile>>>
+      supabase: Awaited<ReturnType<typeof createClient>>
+      addons: Record<string, boolean>
+      usuario: DashUsuarioAlvo
+      empresaId: string
+    }
+
+async function contextoSessaoHome(): Promise<ContextoSessaoHome> {
   const me = await getMyProfile()
-  if (!me?.id) return { error: 'Não autenticado.' as const }
-  if (me.ativo === false) return { error: 'Usuário inativo.' as const }
-  if (me.role_global === 'superadmin') return { superadmin: true as const }
-  if (!me.empresa_id) return { error: 'Empresa da sessão não encontrada.' as const }
+  if (!me?.id) return { error: 'Não autenticado.' }
+  if (me.ativo === false) return { error: 'Usuário inativo.' }
+  if (me.role_global === 'superadmin') return { superadmin: true }
+  if (!me.empresa_id) return { error: 'Empresa da sessão não encontrada.' }
 
   const supabase = await createClient()
   const addons = await getEmpresaAddons(me.empresa_id, supabase)
@@ -60,7 +71,10 @@ async function lerAssociacoesHome(
   supabase: Awaited<ReturnType<typeof createClient>>,
   empresaId: string,
   usuarioId: string,
-) {
+): Promise<
+  | { error: string }
+  | { associacoes: { dashboard_id: string; inicial: boolean }[] }
+> {
   const { data, error } = await supabase
     .from('dash_usuario_configuracoes')
     .select('dashboard_id, inicial')
@@ -80,7 +94,14 @@ async function lerDashboardsHome(
   supabase: Awaited<ReturnType<typeof createClient>>,
   empresaId: string,
   ids: readonly string[],
-) {
+): Promise<
+  | { error: string }
+  | {
+      dashboards: DashDashboardAssociacao[]
+      descricoes: Map<string, string | null>
+      familias: Map<string, ReturnType<typeof lerEscopoFamiliasDashboard>>
+    }
+> {
   if (ids.length === 0) {
     return {
       dashboards: [] as DashDashboardAssociacao[],
@@ -141,11 +162,11 @@ async function resolverCargaHome(parametro: unknown): Promise<
     }
 > {
   const ctx = await contextoSessaoHome()
-  if ('error' in ctx) return ctx
-  if ('superadmin' in ctx) return ctx
+  if ('error' in ctx) return { error: ctx.error }
+  if ('superadmin' in ctx) return { superadmin: true }
 
   const assoc = await lerAssociacoesHome(ctx.supabase, ctx.empresaId, String(ctx.usuario.id))
-  if ('error' in assoc) return assoc
+  if ('error' in assoc) return { error: assoc.error }
 
   const ids = [...new Set(assoc.associacoes.map((item) => item.dashboard_id))]
   const parsedId =
@@ -158,7 +179,7 @@ async function resolverCargaHome(parametro: unknown): Promise<
   if (parsedId && !ids.includes(parsedId)) ids.push(parsedId)
 
   const lidos = await lerDashboardsHome(ctx.supabase, ctx.empresaId, ids)
-  if ('error' in lidos) return lidos
+  if ('error' in lidos) return { error: lidos.error }
 
   const dashboardParametro = parsedId
     ? (lidos.dashboards.find((item) => item.id === parsedId) ?? null)

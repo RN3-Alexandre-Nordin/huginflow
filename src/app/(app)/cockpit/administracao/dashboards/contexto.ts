@@ -6,10 +6,18 @@ import {
 } from '@/lib/dashboard/configuracao'
 import { createClient } from '@/utils/supabase/server'
 
-export async function contextoAdminDashboard() {
+export type ContextoAdminDashboard =
+  | { error: string }
+  | {
+      supabase: Awaited<ReturnType<typeof createClient>>
+      perfil: DashPerfilSessao
+      empresaId: string
+    }
+
+export async function contextoAdminDashboard(): Promise<ContextoAdminDashboard> {
   const me = await getMyProfile()
   if (!me?.empresa_id || !podeConfigurarDashboards(me)) {
-    return { error: 'Configuração disponível apenas ao administrador da empresa.' as const }
+    return { error: 'Configuração disponível apenas ao administrador da empresa.' }
   }
 
   const supabase = await createClient()
@@ -20,12 +28,13 @@ export async function contextoAdminDashboard() {
     .maybeSingle()
 
   if (empresaError || empresa?.ativo !== true) {
-    return { error: 'Empresa inativa.' as const }
+    return { error: 'Empresa inativa.' }
   }
 
-  const addons = await getEmpresaAddons(me.empresa_id, supabase)
+  const empresaId = String(me.empresa_id)
+  const addons = await getEmpresaAddons(empresaId, supabase)
   const perfil: DashPerfilSessao = {
-    empresa_id: me.empresa_id,
+    empresa_id: empresaId,
     role_global: me.role_global,
     ativo: me.ativo,
     grupos_acesso: me.grupos_acesso,
@@ -33,10 +42,10 @@ export async function contextoAdminDashboard() {
   }
 
   if (!podeConfigurarDashboards(perfil)) {
-    return { error: 'Configuração disponível apenas ao administrador da empresa.' as const }
+    return { error: 'Configuração disponível apenas ao administrador da empresa.' }
   }
 
-  return { supabase, perfil, empresaId: me.empresa_id }
+  return { supabase, perfil, empresaId }
 }
 
 export async function listarFamiliasDashboard(

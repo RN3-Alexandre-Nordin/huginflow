@@ -583,7 +583,8 @@ export async function executarDashboardHome(params: {
         ? {
             executarProvedor: (id, _atuais, pedido) =>
               params.executarProvedor!(id, filtrosProvedor, {
-                ...pedido,
+                codigos: pedido?.codigos ?? componentes.map((item) => item.codigo),
+                formatos: pedido?.formatos,
                 dashboardId: params.dashboardId ?? pedido?.dashboardId ?? null,
               }),
           }
