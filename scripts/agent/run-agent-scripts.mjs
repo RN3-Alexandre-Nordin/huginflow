@@ -45,6 +45,7 @@ const phase4Code = await run('scripts/agent/phase4-scripts.mjs')
 const phase5Code = await run('scripts/agent/phase5-scripts.mjs')
 const phase6Code = await run('scripts/agent/phase6-scripts.mjs')
 const comprasCode = await run('scripts/agent/compras-scripts.mjs', ['--experimental-strip-types'])
+const dashboardCode = await run('scripts/agent/dashboard-scripts.mjs')
 const cases = [
   ...readCases('scripts-summary.json'),
   ...readCases('phase2-scripts-summary.json'),
@@ -54,6 +55,7 @@ const cases = [
   ...readCases('phase5-scripts-summary.json'),
   ...readCases('phase6-scripts-summary.json'),
   ...readCases('compras-scripts-summary.json'),
+  ...readCases('dashboard-scripts-summary.json'),
 ]
 const passed = cases.filter((item) => item.status === 'passed').length
 const failed = cases.filter((item) => item.status === 'failed').length
@@ -75,6 +77,7 @@ if (
   phase5Code !== 0 ||
   phase6Code !== 0 ||
   comprasCode !== 0 ||
+  dashboardCode !== 0 ||
   failed > 0
 ) {
   process.exit(1)

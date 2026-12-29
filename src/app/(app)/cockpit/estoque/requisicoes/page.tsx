@@ -155,6 +155,7 @@ export default async function EstoqueRequisicoesPage({ searchParams }: PageProps
             { id: 'todos', label: 'Todas' },
             { id: 'pendente_aprovacao', label: 'Em aprovação' },
             { id: 'aprovada', label: 'Aprovadas' },
+            { id: 'em_separacao', label: 'Em separação' },
             { id: 'atendida_parcial', label: 'Parciais' },
             { id: 'atendida_total', label: 'Atendidas' },
             { id: 'rascunho', label: 'Rascunhos' },
@@ -346,6 +347,14 @@ function StatusBadge({ status }: { status: string }) {
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
         <CheckCircle2 className="h-3 w-3" />
         Aprovada
+      </span>
+    )
+  }
+  if (status === 'em_separacao') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+        <Clock className="h-3 w-3" />
+        Em separação
       </span>
     )
   }

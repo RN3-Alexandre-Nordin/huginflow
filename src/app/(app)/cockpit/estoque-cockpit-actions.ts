@@ -129,7 +129,7 @@ export async function getEstoqueCockpitMetrics(): Promise<{
   // Aprovador: fila de aprovação; demais: fila de atendimento (pool do almox).
   const filaStatus = canApprove
     ? (['pendente_aprovacao'] as const)
-    : (['aprovada', 'atendida_parcial'] as const)
+    : (['aprovada', 'em_separacao', 'atendida_parcial'] as const)
 
   let filaQ = supabase
     .from('est_requisicoes')
@@ -187,9 +187,11 @@ export async function getEstoqueCockpitMetrics(): Promise<{
       label:
         status === 'pendente_aprovacao'
           ? 'Aprovar'
-          : status === 'atendida_parcial'
-            ? 'Atender (parcial)'
-            : 'Atender',
+          : status === 'em_separacao'
+            ? 'Atender (separação)'
+            : status === 'atendida_parcial'
+              ? 'Atender (parcial)'
+              : 'Atender',
       created_at: String(row.created_at),
       pessoa: lead?.nome ?? null,
       href: `/cockpit/estoque/requisicoes/${row.id}`,

@@ -4,6 +4,7 @@ import { useActionState, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Save, AlertCircle } from 'lucide-react'
 import {
+  SKU_CLASSES_ABC,
   SKU_FORM_SECTIONS,
   SKU_NATUREZAS,
   SKU_TIPOS,
@@ -438,6 +439,19 @@ export default function SkuForm({
                     defaultValue={v('lead_time_dias')}
                     className={inputCls}
                   />
+                </Field>
+                <Field label="Classificação ABC">
+                  <select
+                    name="classe_abc"
+                    defaultValue={v('classe_abc')}
+                    className={`${inputCls} appearance-none`}
+                  >
+                    {SKU_CLASSES_ABC.map((classe) => (
+                      <option key={classe.value || 'none'} value={classe.value}>
+                        {classe.label}
+                      </option>
+                    ))}
+                  </select>
                 </Field>
                 <Field label="Estoque mínimo">
                   <input

@@ -9,6 +9,7 @@ import {
   Banknote,
   Hourglass,
   Hash,
+  ShoppingCart,
 } from 'lucide-react'
 
 export type ComprasReportFilterKey =
@@ -190,6 +191,36 @@ export const COMPRAS_REPORTS: ComprasReportDef[] = [
       { key: 'onde', label: 'Onde' },
     ],
   },
+  {
+    slug: 'necessidade-compras',
+    title: 'Necessidade de Compras',
+    description:
+      'SKUs elegíveis à reposição, com saldo disponível, requisições, compras pendentes e quantidade sugerida',
+    icon: ShoppingCart,
+    filters: ['sku_codigo', 'fornecedor'],
+    columns: [
+      { key: 'sku', label: 'SKU' },
+      { key: 'descricao', label: 'Descrição' },
+      { key: 'classe_abc', label: 'ABC' },
+      { key: 'fornecedor', label: 'Fornecedor padrão' },
+      { key: 'unidade_estoque', label: 'Unidade' },
+      { key: 'saldo_atual', label: 'Saldo atual', format: 'number' },
+      { key: 'estoque_minimo', label: 'Estoque mínimo', format: 'number' },
+      { key: 'ponto_reposicao', label: 'Ponto de reposição', format: 'number' },
+      { key: 'estoque_maximo', label: 'Estoque máximo', format: 'number' },
+      { key: 'lead_time_dias', label: 'Lead time' },
+      { key: 'qtd_pendente', label: 'Compras pendentes aprovadas', format: 'number' },
+      { key: 'qtd_aguardando_aprovacao', label: 'Compras aguardando aprovação', format: 'number' },
+      { key: 'qtd_prevista_horizonte', label: 'Compras dentro do horizonte', format: 'number' },
+      { key: 'qtd_requisicoes_pendentes', label: 'Requisições pendentes', format: 'number' },
+      { key: 'saldo_disponivel', label: 'Saldo disponível', format: 'number' },
+      { key: 'posicao_projetada', label: 'Posição no horizonte', format: 'number' },
+      { key: 'posicao_total', label: 'Posição total', format: 'number' },
+      { key: 'proxima_chegada', label: 'Próxima chegada' },
+      { key: 'quantidade_sugerida', label: 'Quantidade sugerida', format: 'number' },
+      { key: 'situacao', label: 'Situação' },
+    ],
+  },
 ]
 
 export function getComprasReportBySlug(slug: string): ComprasReportDef | undefined {
@@ -206,4 +237,9 @@ export const COMPRAS_RESUMO_LABEL: Record<string, string> = {
   produtos_diferentes: 'Produtos diferentes',
   saldo_comercial: 'Não recebidas por saldo',
   total_quantidade: 'Quantidade',
+  comprar: 'Comprar',
+  acompanhar: 'Acompanhar',
+  avaliar: 'Avaliar',
+  incompletos: 'Cadastro incompleto',
+  criticos: 'Estoque crítico',
 }

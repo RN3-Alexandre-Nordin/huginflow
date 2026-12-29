@@ -51,6 +51,12 @@ export default function DebouncedSearchBox({
       const current = (new URLSearchParams(paramsKey).get('q') || '').trim()
       if (next === current) return
 
+      const editing = inputRef.current != null && document.activeElement === inputRef.current
+      if (!editing && current === '' && next !== '') {
+        setQuery('')
+        return
+      }
+
       const params = new URLSearchParams(paramsKey)
       for (const [key, value] of Object.entries(preserveRef.current ?? {})) {
         if (value && !params.has(key)) params.set(key, value)

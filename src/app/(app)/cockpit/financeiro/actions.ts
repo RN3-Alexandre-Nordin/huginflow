@@ -15,24 +15,91 @@ function resolveEmpresaId(me: Awaited<ReturnType<typeof getMyProfile>>, formEmpr
   return me?.empresa_id ?? null
 }
 
-export async function getFinanceDashboard(empresaId?: string | null): Promise<FinanceDashboard | null> {
+export type FinanceDashboardConsulta =
+  | { ok: true; data: FinanceDashboard }
+  | { ok: false; error: string }
+
+function numeroFinitoFinanceiro(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const numero = Number(value)
+    return Number.isFinite(numero) ? numero : null
+  }
+  return null
+}
+
+function lerFinanceDashboard(payload: unknown): FinanceDashboard | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const data = payload as Record<string, unknown>
+  const total_aberto = numeroFinitoFinanceiro(data.total_aberto)
+  const total_vencido = numeroFinitoFinanceiro(data.total_vencido)
+  const total_a_vencer_7_dias = numeroFinitoFinanceiro(data.total_a_vencer_7_dias)
+  const total_recebido_periodo = numeroFinitoFinanceiro(data.total_recebido_periodo)
+  const qtd_contas_abertas = numeroFinitoFinanceiro(data.qtd_contas_abertas)
+  const qtd_contas_vencidas = numeroFinitoFinanceiro(data.qtd_contas_vencidas)
+  const qtd_contas_pagas = numeroFinitoFinanceiro(data.qtd_contas_pagas)
+  if (
+    total_aberto == null ||
+    total_vencido == null ||
+    total_a_vencer_7_dias == null ||
+    total_recebido_periodo == null ||
+    qtd_contas_abertas == null ||
+    qtd_contas_vencidas == null ||
+    qtd_contas_pagas == null
+  ) {
+    return null
+  }
+  if (!data.por_tipo || typeof data.por_tipo !== 'object' || Array.isArray(data.por_tipo)) {
+    return null
+  }
+  const por_tipo: Record<string, number> = {}
+  for (const [tipo, saldo] of Object.entries(data.por_tipo as Record<string, unknown>)) {
+    const valor = numeroFinitoFinanceiro(saldo)
+    if (!tipo.trim() || valor == null) return null
+    por_tipo[tipo] = valor
+  }
+  return {
+    empresa_id: typeof data.empresa_id === 'string' ? data.empresa_id : '',
+    total_aberto,
+    total_vencido,
+    total_a_vencer_7_dias,
+    total_recebido_periodo,
+    qtd_contas_abertas,
+    qtd_contas_vencidas,
+    qtd_contas_pagas,
+    por_tipo,
+  }
+}
+
+export async function getFinanceDashboard(
+  empresaId?: string | null,
+): Promise<FinanceDashboardConsulta> {
   const me = await getMyProfile()
-  if (!isRn3SuperAdmin(me)) return null
+  if (!me) return { ok: false, error: 'Não autenticado.' }
+  if (me.ativo === false) return { ok: false, error: 'Usuário inativo.' }
+  if (!isRn3SuperAdmin(me)) {
+    return { ok: false, error: 'Acesso restrito ao Super Admin RN3.' }
+  }
+  if (!empresaId) {
+    return { ok: false, error: 'Selecione uma empresa para carregar os indicadores.' }
+  }
 
   const supabase = await createClient()
-  const pEmpresa =
-    me?.role_global === 'superadmin' && empresaId ? empresaId : null
-
   const { data, error } = await supabase.rpc('fn_finance_dashboard', {
-    p_empresa_id: pEmpresa,
+    p_empresa_id: empresaId,
   })
 
   if (error) {
     console.error('[finance] dashboard:', error.message)
-    return null
+    return { ok: false, error: 'Indicadores financeiros indisponíveis.' }
   }
 
-  return data as FinanceDashboard
+  const dashboard = lerFinanceDashboard(data)
+  if (!dashboard) {
+    return { ok: false, error: 'Resposta inválida do dashboard financeiro.' }
+  }
+
+  return { ok: true, data: dashboard }
 }
 
 export async function listContasReceber(filters: {

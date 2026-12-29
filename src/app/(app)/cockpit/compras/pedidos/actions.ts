@@ -3,7 +3,6 @@
 import { revalidatePath } from 'next/cache'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { empresaHasAddon } from '@/lib/addons/entitlements'
-import { divergenciaPreco, divergenciaQuantidade } from '@/lib/compras/divergencia'
 import { espelharPedidoFunil } from '@/lib/compras/espelhar-funil'
 import { niveisExigidos, type ComConfig } from '@/lib/compras/tipos'
 import { hasPermission } from '@/utils/permissions'
@@ -257,102 +256,30 @@ export async function registrarRecebimento(formData: FormData) {
   const recebendo = linhas.filter((l) => Number(l.quantidade) > 0)
   if (!recebendo.length) return { error: 'Informe a quantidade recebida de ao menos um item.' }
 
-  const supabase = await createClient()
-  const { data: pedido } = await supabase
-    .from('com_pedidos')
-    .select('id, status')
-    .eq('id', pedidoId)
-    .eq('empresa_id', me.empresa_id)
-    .maybeSingle()
-  if (!pedido) return { error: 'Pedido não encontrado.' }
-  if (!STATUS_RECEBIVEL.has(pedido.status)) {
-    return { error: 'Só é possível receber pedido aprovado ou com recebimento parcial.' }
-  }
-
-  const { data: itens } = await supabase
-    .from('com_pedido_itens')
-    .select('id, quantidade, preco_unitario')
-    .eq('pedido_id', pedidoId)
-    .eq('empresa_id', me.empresa_id)
-  const pedidoQtd = new Map((itens || []).map((i) => [i.id, Number(i.quantidade)]))
-  const pedidoPreco = new Map((itens || []).map((i) => [i.id, Number(i.preco_unitario)]))
-
-  let anteriores: Array<{ pedido_item_id: string; quantidade: number }> = []
-  if (pedidoQtd.size > 0) {
-    const { data, error: antErr } = await supabase
-      .from('com_recebimento_itens')
-      .select('pedido_item_id, quantidade')
-      .eq('empresa_id', me.empresa_id)
-      .in('pedido_item_id', [...pedidoQtd.keys()])
-    if (antErr) return { error: antErr.message }
-    anteriores = data || []
-  }
-
-  const jaRecebido = new Map<string, number>()
-  for (const row of anteriores || []) {
-    jaRecebido.set(row.pedido_item_id, (jaRecebido.get(row.pedido_item_id) || 0) + Number(row.quantidade))
-  }
-
   for (const linha of recebendo) {
-    const pedida = pedidoQtd.get(linha.pedido_item_id)
-    if (pedida == null) return { error: 'Item não pertence a este pedido.' }
     if (!(Number.isFinite(linha.quantidade) && linha.quantidade > 0)) {
       return { error: 'Quantidade recebida inválida.' }
-    }
-    const saldo = pedida - (jaRecebido.get(linha.pedido_item_id) || 0)
-    if (linha.quantidade - saldo > 0.0001) {
-      return { error: 'Quantidade recebida maior que o saldo do item.' }
     }
     if (!(Number.isFinite(Number(linha.preco_nota)) && Number(linha.preco_nota) >= 0)) {
       return { error: 'Informe o preço unitário da nota em cada item recebido.' }
     }
   }
 
-  const { data: rec, error: recErr } = await supabase
-    .from('com_recebimentos')
-    .insert({
-      empresa_id: me.empresa_id,
-      pedido_id: pedidoId,
-      usuario_id: me.id,
-      observacao,
-    })
-    .select('id')
-    .single()
-  if (recErr || !rec) return { error: recErr?.message || 'Não foi possível registrar o recebimento.' }
-
-  const { error: itemErr } = await supabase.from('com_recebimento_itens').insert(
-    recebendo.map((linha) => ({
-      empresa_id: me.empresa_id,
-      recebimento_id: rec.id,
+  const supabase = await createClient()
+  const solicitacaoId = crypto.randomUUID()
+  const { data: registrado, error: recErr } = await supabase.rpc('com_registrar_recebimento_manual', {
+    p_pedido_id: pedidoId,
+    p_observacao: observacao,
+    p_itens: recebendo.map((linha) => ({
       pedido_item_id: linha.pedido_item_id,
       quantidade: linha.quantidade,
       preco_nota: Number(linha.preco_nota),
-      divergencia_quantidade: divergenciaQuantidade(
-        linha.quantidade,
-        pedidoQtd.get(linha.pedido_item_id) || 0,
-      ),
-      divergencia_preco: divergenciaPreco(
-        Number(linha.preco_nota),
-        pedidoPreco.get(linha.pedido_item_id) || 0,
-      ),
     })),
-  )
-  if (itemErr) return { error: itemErr.message }
-
-  let fechou = true
-  for (const [itemId, pedida] of pedidoQtd) {
-    const neste = recebendo.find((l) => l.pedido_item_id === itemId)?.quantidade || 0
-    const saldo = pedida - (jaRecebido.get(itemId) || 0) - neste
-    if (saldo > 0.0001) fechou = false
-  }
-
-  const status = fechou ? 'recebido' : 'recebido_parcial'
-  const { error: upErr } = await supabase
-    .from('com_pedidos')
-    .update({ status })
-    .eq('id', pedidoId)
-    .eq('empresa_id', me.empresa_id)
-  if (upErr) return { error: upErr.message }
+    p_solicitacao_id: solicitacaoId,
+  })
+  if (recErr) return { error: recErr.message }
+  const status = String((registrado as { status?: string } | null)?.status || '')
+  if (!status) return { error: 'Não foi possível registrar o recebimento.' }
 
   await espelharPedidoFunil(supabase, pedidoId)
   revalidatePedido(pedidoId)

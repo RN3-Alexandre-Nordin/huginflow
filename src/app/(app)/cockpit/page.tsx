@@ -1,11 +1,14 @@
 import { createClient } from "@/utils/supabase/server"
 import { redirect } from "next/navigation"
 
-import ManagerDashboard from "./_components/ManagerDashboard"
+import Link from "next/link"
 import OperatorDashboard from "./_components/OperatorDashboard"
 import EstoqueOperatorDashboard from "./_components/EstoqueOperatorDashboard"
 import SuperAdminDashboard from "./_components/SuperAdminDashboard"
 import PlatformEmptyState from "./_components/PlatformEmptyState"
+import DashboardHomeSelector from "@/components/dashboard/DashboardHomeSelector"
+import DashboardHomeRenderer from "@/components/dashboard/DashboardHomeRenderer"
+import { carregarHomeDashboard } from "./dashboard-home-actions"
 import { getEmpresaAddons } from "@/lib/addons/entitlements"
 import {
   empresaHasOperationalHome,
@@ -14,7 +17,9 @@ import {
 } from "@/lib/cockpit/templates"
 import type { PermissionData } from "@/utils/permissions"
 
-export default async function DashboardPage() {
+export default async function DashboardPage(props: {
+  searchParams: Promise<{ dashboard?: string | string[] }>
+}) {
   const supabase = await createClient()
 
   const { data: { user } } = await supabase.auth.getUser()
@@ -58,8 +63,56 @@ export default async function DashboardPage() {
     return <SuperAdminDashboard userName={firstName} userId={userId} />
   }
 
+  const searchParams = await props.searchParams
+  const home = await carregarHomeDashboard(searchParams.dashboard)
+
+  if (home.modo === "recusado") {
+    return (
+      <div data-testid="dashboard-home-recusado" className="p-8 text-red-300">
+        {home.error}
+      </div>
+    )
+  }
+
+  if (home.modo === "personalizado") {
+    return (
+      <>
+        {home.seletor ? (
+          <DashboardHomeSelector
+            opcoes={home.seletor.opcoes}
+            selecionado={home.seletor.selecionado}
+          />
+        ) : null}
+        <DashboardHomeRenderer
+          userName={firstName}
+          userId={userId}
+          dashboardId={home.dashboard.id}
+          nome={home.dashboard.nome}
+          descricao={home.dashboard.descricao}
+          itensIniciais={home.execucao.itens}
+        />
+      </>
+    )
+  }
+
   if (role === "admin") {
-    return <ManagerDashboard userName={firstName} userId={userId} />
+    return (
+      <div
+        data-testid="dashboard-home-vazio"
+        className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-8 text-sm text-gray-400"
+      >
+        <p>Nenhum dashboard ativo e autorizado está associado a este usuário.</p>
+        {home.podeConfigurar ? (
+          <Link
+            href="/cockpit/administracao/dashboards"
+            data-testid="dashboard-home-configurar"
+            className="mt-4 inline-flex rounded-lg bg-orange-500 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-white"
+          >
+            Configurar dashboards
+          </Link>
+        ) : null}
+      </div>
+    )
   }
 
   const grupo = profile.grupos_acesso as

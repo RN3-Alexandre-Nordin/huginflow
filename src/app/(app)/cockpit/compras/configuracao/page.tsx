@@ -33,7 +33,7 @@ export default async function ComprasConfigPage() {
     supabase
       .from('com_config')
       .select(
-        'aprovacao_ativa, nivel1_grupo_id, nivel1_teto, nivel2_grupo_id, nivel2_a_partir, recebimento_por_caixa, caixa_proximo, recebimento_importados, fornecedor_importacao_id, importados_limpeza, importados_agenda, impressora_etiqueta, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id, planilha_pedido_modelo, inatividade_operador_minutos',
+        'aprovacao_ativa, nivel1_grupo_id, nivel1_teto, nivel2_grupo_id, nivel2_a_partir, recebimento_por_caixa, caixa_proximo, recebimento_importados, fornecedor_importacao_id, importados_limpeza, importados_agenda, impressora_etiqueta, local_entrada_id, discrepancia_valor_pct, discrepancia_grupo_id, planilha_pedido_modelo, inatividade_operador_minutos, classes_abc_reposicao',
       )
       .eq('empresa_id', me!.empresa_id)
       .maybeSingle(),

@@ -279,28 +279,64 @@ export async function criarEntradaNfeXmlAction(data: {
     }
   })
 
-  const params: LoteEntradaInput = {
-    empresa_id: empresaId,
-    origem: 'nfe_xml',
-    pessoa_id: data.pessoa_id,
-    local_id: data.local_id,
-    documento: data.documento || (parsed.numeroNfe ? `NF-e ${parsed.numeroNfe}` : 'NF-e XML'),
-    nfe_chave: parsed.chaveNfe,
-    nfe_xml_nome: data.nfe_xml_nome || null,
-    observacao:
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('est_processar_entrada_atomica', {
+    p_pessoa_id: data.pessoa_id,
+    p_local_id: data.local_id,
+    p_itens: itens.map((it, idx) => ({
+      linha: it.linha,
+      codigo_parceiro: it.codigo_parceiro,
+      sku_id: it.sku_id,
+      unidade_origem: it.unidade_origem,
+      quantidade_origem: it.quantidade_origem,
+      justificativa: it.justificativa,
+      numero_lote: it.numero_lote,
+      data_validade: it.data_validade,
+      data_fabricacao: it.data_fabricacao,
+      numero_serie: parsed.itens[idx]?.n_serie || null,
+    })),
+    p_documento: data.documento || (parsed.numeroNfe ? `NF-e ${parsed.numeroNfe}` : 'NF-e XML'),
+    p_nfe_chave: parsed.chaveNfe || null,
+    p_nfe_xml_nome: data.nfe_xml_nome || null,
+    p_observacao:
       data.observacao ||
-      (parsed.fornecedorNome ? `Emitente: ${parsed.fornecedorNome}` : undefined),
-    usuario_id: me.id,
-    movimento_em: parsed.emissaoEm,
-    itens,
-  }
-
-  const resultado = await processarLoteEntrada(params, supabase)
+      (parsed.fornecedorNome ? `Emitente: ${parsed.fornecedorNome}` : null),
+    p_movimento_em: parsed.emissaoEm || null,
+  })
 
   revalidatePath(LIST_PATH)
   revalidatePath('/cockpit/estoque')
   revalidatePath('/cockpit/estoque/cardex')
   revalidatePath('/cockpit/estoque/saldos')
 
-  return resultado
+  if (rpcErr) {
+    return {
+      sucesso: false,
+      itensValidos: 0,
+      itensComErro: itens.length,
+      mensagem: rpcErr.message || 'Falha ao efetivar a NF-e.',
+      erroResumo: rpcErr.message || null,
+    }
+  }
+
+  const resultado = (rpcRes || {}) as {
+    sucesso?: boolean
+    loteId?: string
+    numero?: string
+    status?: string
+    itensValidos?: number
+    itensComErro?: number
+    mensagem?: string
+    erroResumo?: string | null
+  }
+
+  return {
+    sucesso: Boolean(resultado.sucesso && resultado.loteId),
+    loteId: resultado.loteId,
+    numero: resultado.numero,
+    status: resultado.status,
+    itensValidos: resultado.itensValidos ?? 0,
+    itensComErro: resultado.itensComErro ?? 0,
+    mensagem: resultado.mensagem || 'Falha ao efetivar a NF-e.',
+    erroResumo: resultado.erroResumo ?? null,
+  }
 }

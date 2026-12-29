@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, describe, it } from 'node:test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { abrirSessao, codigoErroSessao, encerrarSessao, renovarSessao, sessaoAtual, sessaoDe } from '../../src/lib/print-agent/sessions.ts'
+import { HEARTBEAT_ONLINE_MS } from '../../src/lib/print-agent/heartbeat.ts'
 import {
   POLITICA_SESSAO_OPERACIONAL,
   aplicarAtividade,
@@ -160,22 +161,28 @@ describe('interface operacional — unitário', () => {
     const acoes = readFileSync('src/app/(app)/cockpit/compras/actions.ts', 'utf8')
     assert.match(acoes, /compras_config', 'edit'/)
     assert.match(acoes, /15 a 480 minutos/)
-    assert.match(ui, /Impressão ainda indisponível/)
     assert.match(ui, /Identidade física ainda não verificada/)
-    assert.match(ui, /Estado da comunicação/)
+    assert.match(ui, /Comunicação do navegador com o HuginFlow/)
+    assert.match(ui, /Comunicação do agente com o HuginFlow/)
     assert.match(ui, /Nenhuma estação ativa com credencial válida/)
-    assert.match(ui, /Nenhuma impressora ativa e autorizada/)
+    assert.match(ui, /mensagemListaImpressoras/)
     assert.doesNotMatch(ui, /if \(!comunicacao\) return 'indisponivel'/)
-    assert.match(ui, /Estado da impressão/)
-    assert.match(ui, /aria-label="Recolher painel"/)
+    assert.match(ui, /Disponibilidade para impressão/)
+    assert.match(ui, /aria-label="Fechar painel"/)
+    assert.match(ui, /title="Fechar painel"/)
+    assert.match(ui, /deveFecharPainelConexao/)
+    const disponibilidade = readFileSync('src/lib/print-agent/disponibilidade.ts', 'utf8')
+    assert.match(disponibilidade, /Nenhuma impressora ativa e autorizada/)
+    assert.match(disponibilidade, /A impressora selecionada é a única impressora autorizada/)
+    assert.equal(HEARTBEAT_ONLINE_MS, 90_000)
     assert.match(ui, /evento\.key === 'Escape'\) recolher\(\)/)
     assert.match(ui, /raizRef\.current\?\.contains\(alvo\)/)
     assert.match(ui, /data-searchable-select-list/)
     const seletor = readFileSync('src/components/SearchableSelect.tsx', 'utf8')
     assert.match(seletor, /data-searchable-select-list/)
-    assert.match(ui, /const recolher = useCallback\(\(\) => \{\s*setAberto\(false\)/)
+    assert.match(ui, /const recolher = useCallback\(\(\) => \{\s*acompanhamento\.current = null\s*setAberto\(false\)/)
     assert.doesNotMatch(ui, /Boolean\(aberto && painel\?\.trocaAberta\)/)
-    assert.match(ui, /Boolean\(painel\?\.trocaAberta\)/)
+    assert.match(ui, /Boolean\(painel\?\.sessao \|\| painel\?\.trocaAberta\)/)
     assert.doesNotMatch(ui, /impressora conectada|impressão disponível/i)
   })
 })

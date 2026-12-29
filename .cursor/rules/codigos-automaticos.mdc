@@ -1,11 +1,11 @@
 ---
-description: Códigos/números de negócio sempre automáticos (prefixo + sequencial por empresa)
-alwaysApply: true
+description: "Códigos/números de negócio sempre automáticos (prefixo + sequencial por empresa)"
+alwaysApply: false
 ---
 
 # Códigos e números automáticos (LEI)
 
-Em **todo** cadastro ou documento novo do Hugin Flow:
+Para identificadores internos de novos cadastros e documentos do Hugin Flow (prefixo + sequencial), salvo regra de negócio específica já aprovada:
 
 1. **Não peça código/número manual** ao usuário no create (nem placeholder “digite o código”).
 2. **Gere no servidor** ao abrir o rascunho ou ao gravar, com isolamento por `empresa_id`.
@@ -16,3 +16,5 @@ Em **todo** cadastro ou documento novo do Hugin Flow:
 6. Reaproveite helpers do domínio (`src/lib/**/numeros.ts` ou equivalente) — não invente outro padrão por tela.
 
 Exemplos já no projeto: `SOL-`/`PC-` (compras), `ENT-`/`REQ-` (estoque), `SRV-` (serviços).
+
+**Escopo:** não renumerar registros existentes nem substituir códigos externos, importados ou explicitamente definidos pelo negócio. Em fluxos existentes, preserve o contrato homologado. Mudanças de numeração exigem autorização específica.

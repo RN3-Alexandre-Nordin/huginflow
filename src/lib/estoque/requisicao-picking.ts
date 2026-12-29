@@ -29,6 +29,7 @@ const STATUS_LABEL: Record<string, string> = {
   pendente_aprovacao: 'Aguardando aprovação',
   enviada: 'Aguardando aprovação',
   aprovada: 'Aprovada para atendimento',
+  em_separacao: 'Em separação',
   atendida_parcial: 'Parcialmente atendida',
   parcialmente_atendida: 'Parcialmente atendida',
   atendida_total: 'Totalmente atendida',
@@ -57,6 +58,10 @@ export function avaliarImpressaoRequisicao(status: string):
     return { ok: false, mensagem: 'A lista de separação não está disponível para este status.' }
   }
   return { ok: true, avisoNaoAprovada: AVISO.has(status) }
+}
+
+export function podeConfirmarInicioSeparacao(status: string): boolean {
+  return status === 'aprovada' || status === 'atendida_parcial' || status === 'parcialmente_atendida'
 }
 
 export function localizacaoSeparacao(item: Pick<ItemPickingEntrada, 'localCodigo' | 'localNome' | 'localTemporario'>): string | null {

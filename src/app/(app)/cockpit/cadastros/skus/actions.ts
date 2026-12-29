@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { hasPermission } from '@/utils/permissions'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
-import { skuPayloadFromForm } from '@/lib/skus/constants'
+import { parseClasseAbcFromForm, skuPayloadFromForm } from '@/lib/skus/constants'
 
 const LIST_PATH = '/cockpit/cadastros/skus'
 
@@ -47,6 +47,8 @@ export async function createSku(formData: FormData) {
   if (payload.controla_lote && payload.controla_serie) {
     return { error: 'Lote e série não convivem no mesmo SKU.' }
   }
+  const classeAbc = parseClasseAbcFromForm(formData)
+  if (classeAbc.presente && 'error' in classeAbc) return { error: classeAbc.error }
 
   const empresaId = await resolveEmpresaId(me, formData)
   if (!empresaId) return { error: 'Empresa não identificada.' }
@@ -95,6 +97,8 @@ export async function updateSku(id: string, formData: FormData) {
   if (payload.controla_lote && payload.controla_serie) {
     return { error: 'Lote e série não convivem no mesmo SKU.' }
   }
+  const classeAbc = parseClasseAbcFromForm(formData)
+  if (classeAbc.presente && 'error' in classeAbc) return { error: classeAbc.error }
 
   const supabase = await createClient()
   const empresaId = await resolveEmpresaId(me, formData)

@@ -102,24 +102,22 @@ export default async function LerCaixaPage({
       )
       .eq('caixa_id', caixa.id)
       .eq('empresa_id', me!.empresa_id)
-    const { data: locaisCaixa } = await supabase
+    const { data: conferenciaCaixa } = await supabase
       .from('com_vw_conferencia_caixa')
-      .select('pedido_item_id, local_padrao')
+      .select('pedido_item_id, local_padrao, quantidade_conferida')
       .eq('empresa_id', me!.empresa_id)
       .eq('pedido_id', caixa.pedido_id)
       .eq('caixa_id', caixa.id)
     const localPorItem = new Map<string, string>()
-    for (const linha of locaisCaixa || []) {
+    const conferido = new Map<string, number>()
+    for (const linha of conferenciaCaixa || []) {
       if (linha.local_padrao && !localPorItem.has(linha.pedido_item_id)) {
         localPorItem.set(linha.pedido_item_id, linha.local_padrao)
       }
+      if (!conferido.has(linha.pedido_item_id)) {
+        conferido.set(linha.pedido_item_id, Number(linha.quantidade_conferida || 0))
+      }
     }
-    const { data: leiturasCaixa } = await supabase
-      .from('com_importado_leituras')
-      .select('pedido_item_id, quantidade')
-      .eq('empresa_id', me!.empresa_id)
-      .eq('pedido_id', caixa.pedido_id)
-      .eq('caixa_id', caixa.id)
     const { data: produtosFora } = await supabase
       .from('com_caixa_produtos_fora')
       .select('id, sku_id, codigo_lido, descricao_sku, unidade, quantidade')
@@ -128,10 +126,6 @@ export default async function LerCaixaPage({
       .is('retirada_em', null)
       .order('created_at', { ascending: true })
 
-    const conferido = new Map<string, number>()
-    for (const leitura of leiturasCaixa || []) {
-      conferido.set(leitura.pedido_item_id, (conferido.get(leitura.pedido_item_id) || 0) + Number(leitura.quantidade))
-    }
     const itens = []
     let itensOmitidos = 0
     for (const row of daCaixa || []) {
@@ -170,7 +164,7 @@ export default async function LerCaixaPage({
         statusCaixa={caixa.status}
         statusPedido={pedido.status}
         itens={itens}
-        leituras={(leiturasCaixa || []).map((leitura) => ({ quantidade: Number(leitura.quantidade) }))}
+        leituras={[...conferido.values()].filter((quantidade) => quantidade > 0).map((quantidade) => ({ quantidade }))}
         itensOmitidos={itensOmitidos}
         podeConferir={podeConferir}
         fechamentoInicial={fechamentoInicial}

@@ -1,6 +1,6 @@
 ---
-description: Padrão de Design System — Proibição de tripas de campos e adoção obrigatória de abas temáticas
-alwaysApply: true
+description: "Aplicar ao criar ou redesenhar formulários densos, telas de cadastro ou configuração e agrupamentos de campos em abas do Hugin Flow."
+alwaysApply: false
 ---
 
 # Design System: Proibição de "Tripas de Campos" e Uso Obrigatório de Abas (LEI DE UI/UX)
@@ -89,3 +89,5 @@ Todo formulário denso, tela de configuração de módulo ou cadastro (ex.: `Emp
 2. **Definir Metadados das Abas:** Cada aba deve ter `id`, `label` e `hint` curto de 1 linha.
 3. **Persistência Global:** O formulário (`<form>`) deve envolver todo o container para que salvar envie o estado de todas as abas de uma só vez, independentemente de qual aba está selecionada no momento.
 4. **Visibilidade Dinâmica de Abas:** Abas dependentes de addons ou permissões (`hasWorkflowAddon`, `canManage`, etc.) devem ser filtradas da lista de seções e não renderizadas caso desabilitadas.
+
+**Escopo:** não converter telas existentes para abas como efeito colateral de uma correção. Aplicar este padrão na criação de telas ou em redesenho expressamente autorizado; preservar layout e contratos homologados nas demais alterações.

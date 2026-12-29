@@ -1,0 +1,16 @@
+---
+description: "Segurança obrigatória: autenticação, autorização, isolamento multi-tenant, RLS, integridade e dados."
+alwaysApply: true
+---
+
+# Segurança SaaS — Hugin Flow
+
+- Dados privados exigem sessão autenticada, usuário ativo e autorização da operação/recurso. Derivar empresa no servidor da sessão/perfil autorizado; nunca confiar em empresa_id ou IDs de recursos recebidos do cliente sem validação. Administração global exige autorização específica.
+- Toda leitura, gravação, join, RPC, exportação, realtime e cache deve preservar isolamento por tenant. Validar também vínculos (SKU, pessoa, local, documento) na empresa autorizada. RLS e grants no banco são obrigatórios, não apenas filtros da UI.
+- Cliente de sessão e privilégio mínimo. Service role exclusivamente no servidor, em fluxos privilegiados autorizados, com gate de usuário, operação e tenant; nunca para contornar RLS. Não expor chaves, JWTs, dados privados ou segredos no frontend, prompts, diff ou logs.
+- Validar tipos, formatos e limites; parametrizar SQL e escapar filtros. RPC privilegiada exige justificativa, grants mínimos, validação de acesso e search_path seguro com objetos qualificados. Não modificar RLS, grants ou autenticação para corrigir funcionalidade sem autorização.
+- Escritas dependentes atômicas conforme a regra de negócio; tratar concorrência, duplicidade e idempotência; reutilizar RPCs e restrições existentes. Não desativar proteções para contornar falhas.
+- SQL destrutivo, migrations e limpezas somente com autorização específica e ambiente confirmado. Delimitar tenant/registros, verificar dependências e contagens, preservar o que está fora do escopo e planejar recuperação/rollback.
+- Mensagens úteis sem dados sensíveis; logs protegidos. Cache não pode vazar entre sessões/empresas.
+- Validar, quando pertinente: sem sessão/permissão, usuário inativo, ID de outra empresa, operação permitida, duplicidade/rollback. Testar com permissão real do operador, não apenas service role.
+- DEV é o padrão. Produção (inclusive leitura por ferramentas) requer autorização explícita para a operação. Seguir também a regra Git/prod.

@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Ban, Boxes, Eye, Lock, Package, Pencil } from 'lucide-react'
+import { Ban, ClipboardList, Eye, Lock, Pencil } from 'lucide-react'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import BackTextButton from '@/components/BackTextButton'
 import { dataFiltroIso, diaIntervalo, textoFiltro, UUID_FILTRO } from '@/lib/compras/filtros-lista'
@@ -14,6 +14,7 @@ import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import PedidosFiltros from './PedidosFiltros'
 import PesquisarCaixa from './PesquisarCaixa'
+import ReceberAcesso, { type ModalidadeRecebimento } from './ReceberAcesso'
 
 export const metadata = { title: 'Pedidos de compra | HuginFlow' }
 
@@ -167,6 +168,14 @@ export default async function PedidosPage({
     isSuper ||
     hasPermission(me, 'compras_conferencia', 'create') ||
     hasPermission(me, 'compras_conferencia', 'edit')
+  const retornoLista = new URLSearchParams()
+  if (fornecedorId) retornoLista.set('fornecedor', fornecedorId)
+  if (dataFiltro) retornoLista.set('data', dataFiltro)
+  if (solicitanteId) retornoLista.set('solicitante', solicitanteId)
+  if (statusFiltro) retornoLista.set('status', statusFiltro)
+  if (busca) retornoLista.set('q', busca)
+  if (tipoFiltro) retornoLista.set('tipo', tipoFiltro)
+  const retorno = retornoLista.toString()
 
   return (
     <div className="space-y-4">
@@ -242,6 +251,20 @@ export default async function PedidosPage({
                 : Boolean(recebimentos?.id)
               const podeMexer = podeEditar && pedidoEditavel(row.status) && !temRecebimento
               const podeConferir = podeReceber && pedidoRecebivel(row.status)
+              const modalidades: ModalidadeRecebimento[] = []
+              if (podeConferir) {
+                modalidades.push({
+                  href: `/cockpit/compras/pedidos/${row.id}/receber`,
+                  label: 'Recebimento direto',
+                })
+              }
+              if (podeConferir && porCaixa) {
+                modalidades.push({
+                  href: `/cockpit/compras/pedidos/${row.id}/caixas`,
+                  label: 'Recebimento por caixa',
+                })
+              }
+              const consulta = `/cockpit/compras/pedidos/${row.id}/historico-recebimentos${retorno ? `?${retorno}` : ''}`
               return (
                 <tr key={row.id} className="group border-t border-[#ffffff08]">
                   <td className="px-4 py-3">
@@ -291,24 +314,17 @@ export default async function PedidosPage({
                           <Ban className="h-4 w-4" />
                         </Link>
                       ) : null}
-                      {podeConferir ? (
+                      {temRecebimento ? (
                         <Link
-                          href={`/cockpit/compras/pedidos/${row.id}/receber`}
-                          title="Receber"
-                          className="rounded-lg p-2 text-gray-400 hover:bg-[#ffffff08] hover:text-emerald-400"
-                        >
-                          <Package className="h-4 w-4" />
-                        </Link>
-                      ) : null}
-                      {porCaixa && (podeConferir || (podeReceber && row.status === 'recebido')) ? (
-                        <Link
-                          href={`/cockpit/compras/pedidos/${row.id}/caixas`}
-                          title="Receber por caixa"
+                          href={consulta}
+                          title="Consultar recebimento"
+                          aria-label="Consultar recebimento"
                           className="rounded-lg p-2 text-gray-400 hover:bg-[#ffffff08] hover:text-[#2BAADF]"
                         >
-                          <Boxes className="h-4 w-4" />
+                          <ClipboardList className="h-4 w-4" />
                         </Link>
                       ) : null}
+                      <ReceberAcesso modalidades={modalidades} aparencia="icone" />
                     </div>
                   </td>
                 </tr>

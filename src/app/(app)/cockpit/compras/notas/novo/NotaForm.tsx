@@ -113,6 +113,7 @@ export default function NotaForm({
     }))
   })
   const [erro, setErro] = useState<string | null>(null)
+  const [erroResolver, setErroResolver] = useState<string | null>(null)
   const [pending, start] = useTransition()
   const [xmlItens, setXmlItens] = useState<LinhaXmlNota[]>([])
   const [pendencias, setPendencias] = useState<PendenciaXml[]>([])
@@ -207,13 +208,17 @@ export default function NotaForm({
     }))
   }
 
-  async function casar(linhas: LinhaXmlNota[], pessoaId: string) {
+  async function casar(linhas: LinhaXmlNota[], pessoaId: string, aposCadastro = false) {
     const mapa = await resolverDeparaXmlNota({
       pessoa_id: pessoaId,
       codigos: linhas.map((linha) => linha.codigo_parceiro),
     })
     if ('error' in mapa && mapa.error) {
-      setErro(mapa.error)
+      const texto = aposCadastro
+        ? `O SKU foi cadastrado e o de-para gravado, mas a releitura falhou: ${mapa.error}. Não cadastre de novo.`
+        : mapa.error
+      setErro(texto)
+      if (aposCadastro) setErroResolver(texto)
       return
     }
     if (!('ok' in mapa) || !mapa.ok) return
@@ -222,9 +227,14 @@ export default function NotaForm({
     setPendencias(casado.pendencias)
     setResolvendo(null)
     if (casado.pendencias.length) {
-      setErro('Há item do XML sem de-para para este fornecedor, ou o SKU não está neste pedido.')
+      setErro(
+        aposCadastro
+          ? 'O SKU e o de-para foram gravados, mas a nota ainda tem item sem resolução. Não crie o mesmo SKU de novo.'
+          : 'Há item do XML sem de-para para este fornecedor, ou o SKU não está neste pedido.',
+      )
     } else {
       setErro(null)
+      setErroResolver(null)
     }
   }
 
@@ -404,10 +414,11 @@ export default function NotaForm({
             </div>
           ) : null}
           {resolvendo != null && xmlItens.find((linha) => linha.linha === resolvendo) ? (
-            <ResolverXmlNota
+              <ResolverXmlNota
               linha={xmlItens.find((linha) => linha.linha === resolvendo)!}
               skuOptions={skuOptions}
               pending={pending}
+              erro={erroResolver}
               onBuscar={(termo) => {
                 start(async () => {
                   const res = await buscarSkusEntradaAction(termo, true)
@@ -415,49 +426,79 @@ export default function NotaForm({
                 })
               }}
               onVincular={(skuId) => {
+                setErroResolver(null)
                 const linha = xmlItens.find((item) => item.linha === resolvendo)
-                if (!linha || !pedido?.fornecedorId) return
+                if (!linha || !pedido?.fornecedorId) {
+                  setErroResolver('Confirme o pedido, o fornecedor e o item antes de gravar o de-para.')
+                  return
+                }
+                if (!skuId) {
+                  setErroResolver('Selecione o SKU interno.')
+                  return
+                }
                 start(async () => {
-                  const res = await vincularDeparaNfeAction({
-                    pessoa_id: pedido.fornecedorId,
-                    codigo_parceiro: linha.codigo_parceiro,
-                    sku_id: skuId,
-                    descricao_parceiro: linha.descricao,
-                  })
-                  if ('error' in res && res.error) {
-                    setErro(res.error)
-                    return
+                  try {
+                    const res = await vincularDeparaNfeAction({
+                      pessoa_id: pedido.fornecedorId,
+                      codigo_parceiro: linha.codigo_parceiro,
+                      sku_id: skuId,
+                      descricao_parceiro: linha.descricao,
+                    })
+                    if ('error' in res && res.error) {
+                      setErroResolver(res.error)
+                      return
+                    }
+                    setErroResolver(null)
+                    setErro(null)
+                    await casar(xmlItens, pedido.fornecedorId)
+                  } catch (err) {
+                    setErroResolver(err instanceof Error ? err.message : 'Falha inesperada ao gravar o de-para.')
                   }
-                  setErro(null)
-                  await casar(xmlItens, pedido.fornecedorId)
                 })
               }}
               onCriar={(input) => {
+                setErroResolver(null)
                 const linha = xmlItens.find((item) => item.linha === resolvendo)
-                if (!linha || !pedido?.fornecedorId) return
+                if (!linha || !pedido?.fornecedorId) {
+                  setErroResolver('Confirme o pedido, o fornecedor e o item antes de criar o SKU.')
+                  return
+                }
+                if (!input.codigo.trim()) {
+                  setErroResolver('Informe o código do SKU.')
+                  return
+                }
+                if (!input.nome.trim()) {
+                  setErroResolver('Informe o nome do SKU.')
+                  return
+                }
                 start(async () => {
-                  const res = await criarSkuFromNfeAction({
-                    pessoa_id: pedido.fornecedorId,
-                    codigo_parceiro: linha.codigo_parceiro,
-                    descricao_parceiro: input.nome || linha.descricao,
-                    unidade_origem: linha.unidade,
-                    unidade_estoque: input.unidadeEstoque,
-                    fator_conversao:
-                      input.unidadeEstoque.toUpperCase() === linha.unidade.toUpperCase()
-                        ? 1
-                        : Number(input.fator),
-                    ncm: linha.ncm,
-                    cest: linha.cest,
-                    codigo_barras: linha.codigo_barras,
-                    valor_unitario: linha.preco,
-                    codigo_sku: input.codigo,
-                  })
-                  if ('error' in res && res.error) {
-                    setErro(res.error)
-                    return
+                  try {
+                    const res = await criarSkuFromNfeAction({
+                      pessoa_id: pedido.fornecedorId,
+                      codigo_parceiro: linha.codigo_parceiro,
+                      descricao_parceiro: input.nome || linha.descricao,
+                      unidade_origem: linha.unidade,
+                      unidade_estoque: input.unidadeEstoque,
+                      fator_conversao:
+                        input.unidadeEstoque.toUpperCase() === linha.unidade.toUpperCase()
+                          ? 1
+                          : Number(input.fator),
+                      ncm: linha.ncm,
+                      cest: linha.cest,
+                      codigo_barras: linha.codigo_barras,
+                      valor_unitario: linha.preco,
+                      codigo_sku: input.codigo,
+                    })
+                    if ('error' in res && res.error) {
+                      setErroResolver(res.error)
+                      return
+                    }
+                    setErroResolver(null)
+                    setErro(null)
+                    await casar(xmlItens, pedido.fornecedorId, true)
+                  } catch (err) {
+                    setErroResolver(err instanceof Error ? err.message : 'Falha inesperada ao gravar o SKU.')
                   }
-                  setErro(null)
-                  await casar(xmlItens, pedido.fornecedorId)
                 })
               }}
               onFechar={() => setResolvendo(null)}

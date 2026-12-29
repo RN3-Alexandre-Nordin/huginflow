@@ -1,0 +1,17 @@
+---
+description: "Governança obrigatória: escopo, estabilidade, reutilização e economia de tokens."
+alwaysApply: true
+---
+
+# Governança de desenvolvimento — Hugin Flow
+
+SaaS multiempresa em operação: **segurança e performance são critérios inegociáveis**. Integridade e estabilidade não podem ser sacrificadas por pressa ou economia de tokens.
+
+- Diagnosticar antes de editar: causa raiz, arquivos/funções responsáveis, dependências diretas e critérios de aceitação. Em regressões, comparar com a versão funcional quando disponível.
+- Escopo fechado: alterar somente o autorizado; se não delimitado, informar o mínimo necessário. Se precisar ampliar, parar e pedir autorização com motivo e impacto. Não fazer refatoração oportunista, formatação em massa, atualização de dependências ou migration não solicitada.
+- Preservar contratos, regras, layout, permissões e funcionalidades homologadas fora do escopo. Verificar consumidores de código compartilhado; isolar mudanças ou pedir aprovação. Reutilizar componentes/serviços compatíveis; migrar consumidores gradualmente, com homologação própria.
+- Conferir Git antes de editar. Preservar mudanças preexistentes; não sobrescrever, reverter, descartar ou incluir alterações alheias.
+- Ler somente fontes, dependências e testes necessários. Aplicar patches localizados, sem reescrever arquivos à toa. Nunca gravar placeholders de código omitido. Usar regras específicas de UI e numeração quando pertinentes, sem reformar telas existentes por conveniência.
+- Validar com testes focados, regressões dos consumidores afetados, lint e tipos conforme impacto. Não ocultar falhas nem declarar testes que não foram executados.
+- Entrega concisa: causa comprovada/hipótese, arquivos/funções alterados, testes e resultados, métricas pertinentes, riscos/pendências e conferência do diff. Não reproduzir fontes/logs extensos sem pedido.
+- Em conflito, respeitar os limites explícitos da demanda; se houver dúvida de autorização ou risco à segurança, parar. Nenhuma regra geral concede autorização automática para Git, banco ou produção.
