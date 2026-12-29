@@ -451,6 +451,14 @@ function StatusBadge({ status }: { status: string }) {
       </span>
     )
   }
+  if (status === 'em_separacao') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+        <Clock className="h-3.5 w-3.5" />
+        Em separação
+      </span>
+    )
+  }
   if (status === 'pendente_aprovacao' || status === 'enviada') {
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">

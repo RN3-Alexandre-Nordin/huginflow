@@ -138,6 +138,7 @@ export default function ReportFiltersForm({
             >
               <option value="">Todos</option>
               <option value="aprovada">Aprovada</option>
+              <option value="em_separacao">Em separação</option>
               <option value="atendida_parcial">Parcial</option>
               <option value="atendida_total">Total</option>
               <option value="pendente_aprovacao">Pendente aprovação</option>

@@ -233,10 +233,14 @@ test.describe('Estoque', () => {
     await hideDevOverlays(page)
     await expect(page.getByText(/Acesso Interditado/i)).toHaveCount(0)
     const loteTab = page.getByRole('tab', { name: /Lote e validade/i })
-    if ((await loteTab.count()) > 0) {
-      await loteTab.click()
-      await expect(page.getByText(/Sugerir FEFO nas saídas/i)).toBeVisible()
-    }
+    await expect(loteTab).toBeVisible()
+    await expect(async () => {
+      if ((await loteTab.getAttribute('aria-selected')) !== 'true') {
+        await loteTab.click()
+      }
+      await expect(loteTab).toHaveAttribute('aria-selected', 'true', { timeout: 1_000 })
+    }).toPass({ timeout: 20_000 })
+    await expect(page.getByText(/Sugerir FEFO nas saídas/i)).toBeVisible()
 
     await page.goto('/cockpit/estoque/saldos?validade=a_vencer', {
       waitUntil: 'domcontentloaded',

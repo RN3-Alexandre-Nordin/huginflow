@@ -229,7 +229,9 @@ export default function AtendimentoPanel({
         : 'Atender parcial com saldo disponível e manter pendente'
 
   const podeAtenderAgora =
-    (status === 'aprovada' || status === 'atendida_parcial') && canAtender && pendentes.length > 0
+    (status === 'aprovada' || status === 'em_separacao' || status === 'atendida_parcial') && canAtender && pendentes.length > 0
+  const podeCancelarSeparacao =
+    status === 'em_separacao' && itens.every((it) => Number(it.quantidade_atendida) <= 0)
 
   const localAtual = locais.find((l) => l.id === localBaixaId)
 
@@ -288,7 +290,11 @@ export default function AtendimentoPanel({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <ImprimirRequisicaoButton requisicaoId={requisicaoId} status={status} />
+              <ImprimirRequisicaoButton
+                requisicaoId={requisicaoId}
+                status={status}
+                canAtender={canAtender}
+              />
               {status === 'rascunho' && (
                 <button
                   type="button"
@@ -355,7 +361,7 @@ export default function AtendimentoPanel({
                 </button>
               )}
 
-              {['rascunho', 'pendente_aprovacao', 'aprovada'].includes(status) && (
+              {(['rascunho', 'pendente_aprovacao', 'aprovada'].includes(status) || podeCancelarSeparacao) && (
                 <button
                   type="button"
                   onClick={() => {

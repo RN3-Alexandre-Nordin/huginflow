@@ -1056,6 +1056,8 @@ async function scrReq(client, me, admin, locais) {
         empresa_id: me.empresa_id,
         nome: `${marker} Req`,
         telefone: `55118${Date.now().toString().slice(-8)}`,
+        ativo: true,
+        papeis: ['funcionario'],
       })
       .select('id')
       .single()
@@ -1072,41 +1074,51 @@ async function scrReq(client, me, admin, locais) {
       p_usuario_id: me.id,
     })
 
-    const { data: req, error: rErr } = await client
-      .from('est_requisicoes')
-      .insert({
-        empresa_id: me.empresa_id,
-        numero: `REQ-${runKey.slice(0, 8)}`,
-        requisitante_pessoa_id: pessoaId,
-        status: 'aprovada',
-        origem: 'manual',
-      })
-      .select('id')
-      .single()
-    assertOk(rErr, 'criar req')
-    reqId = req.id
-
-    const { error: iErr } = await client.from('est_requisicao_itens').insert({
-      empresa_id: me.empresa_id,
-      requisicao_id: reqId,
-      sku_id: skuId,
-      quantidade_pedida: 2,
-      quantidade_atendida: 0,
-      quantidade_pendente: 2,
-      status_item: 'pendente',
+    const { data: criada, error: rErr } = await client.rpc('est_criar_requisicao', {
+      p_empresa_id: me.empresa_id,
+      p_requisitante_pessoa_id: pessoaId,
+      p_solicitante_usuario_id: me.id,
+      p_departamento_id: null,
+      p_observacao: doc,
+      p_origem: 'manual',
+      p_codigo_origem: null,
+      p_sistema_origem: null,
+      p_requisitante_nome_origem: null,
+      p_modo: 'enviar',
+      p_itens: [
+        {
+          sku_id: skuId,
+          quantidade_pedida: 2,
+          local_id: locais.branco.id,
+        },
+      ],
     })
+    assertOk(rErr, 'criar req')
+    if (!criada?.sucesso || !criada.requisicao_id) {
+      throw new Error(criada?.mensagem || 'criar req: RPC sem sucesso')
+    }
+    reqId = criada.requisicao_id
+
+    const { data: item, error: iErr } = await client
+      .from('est_requisicao_itens')
+      .select('id')
+      .eq('requisicao_id', reqId)
+      .eq('empresa_id', me.empresa_id)
+      .eq('sku_id', skuId)
+      .single()
     assertOk(iErr, 'item req')
 
-    const { data, error } = await client.rpc('est_registrar_movimento_atomico', {
+    const { data, error } = await client.rpc('est_atender_requisicao', {
       p_empresa_id: me.empresa_id,
-      p_tipo: 'saida',
-      p_sku_id: skuId,
-      p_local_id: locais.branco.id,
-      p_quantidade: 2,
-      p_documento: `${doc}-ATD`,
-      p_origem: 'requisicao',
       p_requisicao_id: reqId,
-      p_usuario_id: me.id,
+      p_operacoes: [
+        {
+          item_id: item.id,
+          acao: 'atender',
+          local_id: locais.branco.id,
+          movimentos: [{ quantidade: 2 }],
+        },
+      ],
     })
     const parsed = parseRpc(data, error)
     if (!parsed.ok) throw new Error(parsed.message || error?.message || 'atendimento falhou')

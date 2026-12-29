@@ -416,6 +416,14 @@ export const administracaoHubCards: CockpitNavItem[] = [
     description: 'Gestão de impressão — cadastro das impressoras',
     testId: 'hub-card-impressao-impressoras',
   },
+  {
+    name: 'Dashboards',
+    href: '/cockpit/administracao/dashboards',
+    icon: LayoutDashboard,
+    adminOnly: true,
+    description: 'Cadastro e configuração de dashboards da empresa',
+    testId: 'hub-card-dashboards',
+  },
 ]
 
 export const rn3HubCards: CockpitNavItem[] = [
@@ -668,6 +676,14 @@ export const cockpitModules: CockpitModule[] = [
       description: 'Empresa, usuários e permissões',
     },
     cards: administracaoHubCards,
+    deepLinks: [
+      {
+        name: 'Novo dashboard',
+        href: '/cockpit/administracao/dashboards/novo',
+        icon: LayoutDashboard,
+        adminOnly: true,
+      },
+    ],
     hubDescription: 'Governança do tenant: acesso, grupos e organograma.',
   },
   {
