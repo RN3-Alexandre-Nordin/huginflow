@@ -21,6 +21,7 @@ import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
 import { podeAprovarRequisicao } from '@/lib/estoque/aprovacao-requisicao'
 import AtendimentoPanel from './AtendimentoPanel'
+import ObservacaoRequisicao from './ObservacaoRequisicao'
 
 export const metadata = { title: 'Detalhes da Requisição | HuginFlow' }
 
@@ -109,6 +110,10 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
     .maybeSingle()
 
   const canApprove = podeAprovarRequisicao(me, config)
+  const canEditRequisicao =
+    isSuperAdmin ||
+    hasPermission(me, 'estoque_requisicoes', 'edit') ||
+    hasPermission(me, 'estoque', 'edit')
 
   // 4. Carrega locais ativos
   const { data: locais } = await supabase
@@ -252,7 +257,7 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
         </div>
 
         <div>
-          <span className="text-gray-500 block mb-1">Workflow / Observação</span>
+          <span className="text-gray-500 block mb-1">Workflow</span>
           {requisicao.workflow_card_id ? (
             <Link
               href={`/cockpit/crm/deals/${requisicao.workflow_card_id}`}
@@ -263,11 +268,6 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
             </Link>
           ) : (
             <span className="text-gray-400 text-[11px]">Sem card de workflow</span>
-          )}
-          {requisicao.observacao && (
-            <span className="text-[10px] text-gray-400 block truncate mt-0.5" title={requisicao.observacao}>
-              {requisicao.observacao}
-            </span>
           )}
         </div>
       </div>
@@ -325,6 +325,13 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
         </div>
       </div>
 
+      <ObservacaoRequisicao
+        requisicaoId={requisicao.id}
+        observacao={requisicao.observacao ?? ''}
+        status={requisicao.status}
+        canEdit={canEditRequisicao}
+      />
+
       {/* Painel de Transição e Atendimento */}
       <AtendimentoPanel
         requisicaoId={requisicao.id}
@@ -332,6 +339,14 @@ export default async function EstoqueRequisicaoDetalhesPage({ params }: PageProp
         status={requisicao.status}
         canApprove={canApprove}
         canAtender={canAtender}
+        canRetornarAprovacao={
+          canEditRequisicao &&
+          Boolean(config?.req_aprovacao_ativa) &&
+          !requisicao.workflow_card_id &&
+          (!requisicao.sistema_origem || requisicao.sistema_origem === 'planilha') &&
+          itensUi.every((it) => Number(it.quantidade_atendida) <= 0)
+        }
+        canDesfazerSeparacao={canAtender}
         locais={locais || []}
         modoSaldo={config?.req_saldo_insuficiente_modo || 'atende_parcial_pendente'}
         itens={itensUi}
@@ -448,6 +463,14 @@ function StatusBadge({ status }: { status: string }) {
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
         <CheckCircle2 className="h-3.5 w-3.5" />
         Aprovada para Atendimento
+      </span>
+    )
+  }
+  if (status === 'em_separacao') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+        <Clock className="h-3.5 w-3.5" />
+        Em separação
       </span>
     )
   }

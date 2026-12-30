@@ -16,6 +16,7 @@ import LotePicker, { type AlocacaoLoteFefo } from '@/components/estoque/LotePick
 import CampoSerie from '@/components/estoque/CampoSerie'
 import { localEfetivoAtendimento } from '@/lib/estoque/local-atendimento'
 import ImprimirRequisicaoButton from './ImprimirRequisicaoButton'
+import AlterarStatusRequisicao from './AlterarStatusRequisicao'
 import {
   atenderRequisicaoAction,
   transicionarStatusRequisicaoAction,
@@ -48,6 +49,8 @@ interface Props {
   status: string
   canApprove: boolean
   canAtender: boolean
+  canRetornarAprovacao: boolean
+  canDesfazerSeparacao: boolean
   locais: Array<{ id: string; codigo: string; nome: string; eh_principal: boolean }>
   modoSaldo: string
   itens: ItemAtendimentoUi[]
@@ -61,6 +64,8 @@ export default function AtendimentoPanel({
   status,
   canApprove,
   canAtender,
+  canRetornarAprovacao,
+  canDesfazerSeparacao,
   locais,
   modoSaldo,
   itens,
@@ -229,7 +234,19 @@ export default function AtendimentoPanel({
         : 'Atender parcial com saldo disponível e manter pendente'
 
   const podeAtenderAgora =
-    (status === 'aprovada' || status === 'atendida_parcial') && canAtender && pendentes.length > 0
+    (status === 'aprovada' || status === 'em_separacao' || status === 'atendida_parcial') && canAtender && pendentes.length > 0
+  const podeCancelarSeparacao =
+    status === 'em_separacao' && itens.every((it) => Number(it.quantidade_atendida) <= 0)
+  const temQuantidadeAtendida = itens.some((it) => Number(it.quantidade_atendida) > 0)
+  const temQuantidadePendente = itens.some((it) => Number(it.quantidade_pendente) > 0)
+  const destinoSeparacao =
+    status !== 'em_separacao'
+      ? null
+      : !temQuantidadeAtendida
+        ? 'aprovada'
+        : temQuantidadePendente
+          ? 'atendida_parcial'
+          : null
 
   const localAtual = locais.find((l) => l.id === localBaixaId)
 
@@ -288,7 +305,18 @@ export default function AtendimentoPanel({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <ImprimirRequisicaoButton requisicaoId={requisicaoId} status={status} />
+              <ImprimirRequisicaoButton
+                requisicaoId={requisicaoId}
+                status={status}
+                canAtender={canAtender}
+              />
+              <AlterarStatusRequisicao
+                requisicaoId={requisicaoId}
+                status={status}
+                canRetornarAprovacao={canRetornarAprovacao}
+                canDesfazerSeparacao={canDesfazerSeparacao}
+                destinoSeparacao={destinoSeparacao}
+              />
               {status === 'rascunho' && (
                 <button
                   type="button"
@@ -355,7 +383,7 @@ export default function AtendimentoPanel({
                 </button>
               )}
 
-              {['rascunho', 'pendente_aprovacao', 'aprovada'].includes(status) && (
+              {(['rascunho', 'pendente_aprovacao', 'aprovada'].includes(status) || podeCancelarSeparacao) && (
                 <button
                   type="button"
                   onClick={() => {

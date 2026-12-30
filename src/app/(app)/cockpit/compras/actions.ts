@@ -1945,7 +1945,7 @@ export async function salvarConfigCompras(formData: FormData) {
     return { error: 'Escolha um modelo de planilha de pedidos.' }
   }
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     empresa_id: me.empresa_id,
     aprovacao_ativa: aprovacaoAtiva,
     nivel1_grupo_id: nivel1Grupo,
@@ -1964,6 +1964,22 @@ export async function salvarConfigCompras(formData: FormData) {
     planilha_pedido_modelo: modeloPlanilha,
     inatividade_operador_minutos: minutosInatividade,
     updated_at: new Date().toISOString(),
+  }
+
+  if (formData.has('classes_abc_reposicao_enviado')) {
+    const permitidas = new Set(['A', 'B', 'C'])
+    const vistas = new Set<string>()
+    const classesAbc: string[] = []
+    for (const bruto of formData.getAll('classes_abc_reposicao')) {
+      const classe = String(bruto).trim().toUpperCase()
+      if (!permitidas.has(classe)) {
+        return { error: 'Informe apenas as classes A, B e C no planejamento de reposição.' }
+      }
+      if (vistas.has(classe)) continue
+      vistas.add(classe)
+      classesAbc.push(classe)
+    }
+    payload.classes_abc_reposicao = classesAbc
   }
   const { error: upErr } = await supabase.from('com_config').upsert(payload, { onConflict: 'empresa_id' })
   if (upErr) return { error: upErr.message }

@@ -1,4 +1,4 @@
-import type { ReportFiltersInput } from './catalog'
+import { isRequisicoesReportSlug, type ReportFiltersInput } from './catalog'
 
 /** Cliente Supabase mínimo — `rpc` / `from` thenable. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -137,6 +137,54 @@ export async function runEstoqueReport(
 
   if (slug === 'validade-lotes') {
     return runValidadeLotesReport(empresaId, filters, client, pageSize, offset)
+  }
+
+  if (isRequisicoesReportSlug(slug)) {
+    const filtros: Record<string, unknown> = {
+      limit: pageSize,
+      offset,
+    }
+    if (filters.data_inicio) filtros.data_inicio = filters.data_inicio
+    if (filters.data_fim) filtros.data_fim = filters.data_fim
+    if (filters.sku_codigo?.trim()) filtros.sku_codigo = filters.sku_codigo.trim()
+    if (filters.familia_id) filtros.familia_id = filters.familia_id
+    if (filters.status_req) filtros.status_req = filters.status_req
+    if (filters.numero_req?.trim()) filtros.numero_req = filters.numero_req.trim()
+    if (filters.requisitante?.trim()) filtros.requisitante = filters.requisitante.trim()
+
+    const { data, error } = await client.rpc('est_rpc_relatorio_requisicoes', {
+      p_empresa_id: empresaId,
+      p_slug: slug,
+      p_filtros: filtros,
+    })
+
+    if (error) {
+      const message = error.message || 'Falha ao carregar o relatório.'
+      return {
+        rows: [],
+        error: message.replace(/^ACESSO_NEGADO:\s*/i, ''),
+        pageSize,
+        offset,
+      }
+    }
+
+    const payload = data && typeof data === 'object' ? data : {}
+    if (payload.error) {
+      return {
+        rows: [],
+        error: String(payload.error),
+        pageSize,
+        offset,
+        resumo: payload.resumo,
+      }
+    }
+
+    return {
+      rows: Array.isArray(payload.rows) ? payload.rows : [],
+      resumo: payload.resumo && typeof payload.resumo === 'object' ? payload.resumo : undefined,
+      pageSize,
+      offset,
+    }
   }
 
   const filtros: Record<string, unknown> = {

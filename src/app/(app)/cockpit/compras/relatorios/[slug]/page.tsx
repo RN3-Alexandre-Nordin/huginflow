@@ -4,7 +4,9 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Lock } from 'lucide-react'
 import BackTextButton from '@/components/BackTextButton'
 import ReportExportBar from '@/components/estoque/relatorios/ReportExportBar'
 import ComprasReportFiltersForm from '@/components/compras/relatorios/ReportFiltersForm'
+import NecessidadeComprasTable from '@/components/compras/relatorios/NecessidadeComprasTable'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
+import { empresaHasAddon } from '@/lib/addons/entitlements'
 import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
 import {
@@ -101,6 +103,14 @@ export default async function ComprasRelatorioSlugPage(props: {
     return out
   })
 
+  const isSuper = me?.role_global === 'superadmin'
+  const podeGerarPedido =
+    slug === 'necessidade-compras' &&
+    !!me &&
+    (isSuper ||
+      ((await empresaHasAddon(empresaId, 'compras')) &&
+        hasPermission(me, 'compras_pedidos', 'create')))
+
   const totalCount = Number(report.resumo?.total_count ?? report.rows.length) || 0
   const hasPrev = offset > 0
   const hasNext = offset + pageSize < totalCount
@@ -124,19 +134,30 @@ export default async function ComprasRelatorioSlugPage(props: {
           </h1>
           <p className="mt-0.5 text-xs text-gray-400">{def.description}</p>
         </div>
-        <ReportExportBar
-          title={def.title}
-          columns={def.columns}
-          rows={displayRows}
-          fileBase={`compras_${slug}`}
-        />
+        {slug !== 'necessidade-compras' && (
+          <ReportExportBar
+            title={def.title}
+            columns={def.columns}
+            rows={displayRows}
+            fileBase={`compras_${slug}`}
+          />
+        )}
       </div>
 
       <ComprasReportFiltersForm slug={slug} filterKeys={def.filters} values={values} />
 
+      {slug === 'necessidade-compras' && report.resumo?.classes_abc_vazias === true && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+          Esta empresa não possui classes ABC habilitadas no planejamento de reposição. Nenhum SKU
+          entra neste relatório enquanto a configuração de Compras permanecer vazia.
+        </div>
+      )}
+
       {report.resumo && (
         <div className="flex flex-wrap gap-3 text-xs text-gray-300">
-          {Object.entries(report.resumo).map(([k, v]) => (
+          {Object.entries(report.resumo)
+            .filter(([k]) => k !== 'classes_abc_vazias')
+            .map(([k, v]) => (
             <span
               key={k}
               className="rounded-lg border border-[#ffffff10] bg-[#0A0A0A] px-3 py-1.5"
@@ -154,43 +175,54 @@ export default async function ComprasRelatorioSlugPage(props: {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-2xl border border-[#ffffff0a] bg-[#111111]">
-        <table className="w-full min-w-[640px] text-left text-xs">
-          <thead className="border-b border-[#ffffff08] bg-[#0A0A0A] text-[10px] uppercase tracking-wider text-gray-500">
-            <tr>
-              {def.columns.map((c) => (
-                <th key={c.key} className="whitespace-nowrap px-3 py-3">
-                  {c.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#ffffff06]">
-            {displayRows.length === 0 ? (
+      {slug === 'necessidade-compras' ? (
+        <NecessidadeComprasTable
+          title={def.title}
+          columns={def.columns}
+          rows={report.rows}
+          fileBase={`compras_${slug}`}
+          podeGerarPedido={podeGerarPedido}
+          empresaId={empresaId}
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-[#ffffff0a] bg-[#111111]">
+          <table className="w-full min-w-[640px] text-left text-xs">
+            <thead className="border-b border-[#ffffff08] bg-[#0A0A0A] text-[10px] uppercase tracking-wider text-gray-500">
               <tr>
-                <td colSpan={def.columns.length} className="px-4 py-10 text-center text-gray-500">
-                  Nenhum dado para os filtros informados.
-                </td>
+                {def.columns.map((c) => (
+                  <th key={c.key} className="whitespace-nowrap px-3 py-3">
+                    {c.label}
+                  </th>
+                ))}
               </tr>
-            ) : (
-              displayRows.map((row, i) => (
-                <tr key={i} className="hover:bg-[#ffffff04]">
-                  {def.columns.map((c) => (
-                    <td
-                      key={c.key}
-                      className={`whitespace-nowrap px-3 py-2.5 ${
-                        c.format === 'money' ? 'font-mono text-emerald-200/90' : 'text-gray-200'
-                      }`}
-                    >
-                      {String(row[c.key] ?? '')}
-                    </td>
-                  ))}
+            </thead>
+            <tbody className="divide-y divide-[#ffffff06]">
+              {displayRows.length === 0 ? (
+                <tr>
+                  <td colSpan={def.columns.length} className="px-4 py-10 text-center text-gray-500">
+                    Nenhum dado para os filtros informados.
+                  </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ) : (
+                displayRows.map((row, i) => (
+                  <tr key={i} className="hover:bg-[#ffffff04]">
+                    {def.columns.map((c) => (
+                      <td
+                        key={c.key}
+                        className={`whitespace-nowrap px-3 py-2.5 ${
+                          c.format === 'money' ? 'font-mono text-emerald-200/90' : 'text-gray-200'
+                        }`}
+                      >
+                        {String(row[c.key] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {totalCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-gray-400">

@@ -32,7 +32,14 @@ const SECTIONS = [
     label: 'Operação de impressão',
     hint: 'Tempo sem atividade do operador',
   },
+  {
+    id: 'reposicao',
+    label: 'Planejamento de reposição',
+    hint: 'Classes ABC que entram no planejamento',
+  },
 ] as const
+
+const CLASSES_ABC_REPOSICAO = ['A', 'B', 'C'] as const
 
 const inputClass =
   'mt-1 w-full rounded-xl border border-[#ffffff14] bg-[#0A0A0A] px-3 py-2 text-white outline-none focus:border-[#2BAADF]/50'
@@ -65,6 +72,7 @@ export default function ComprasConfigForm({
     discrepancia_grupo_id: string | null
     planilha_pedido_modelo?: string | null
     inatividade_operador_minutos?: number | null
+    classes_abc_reposicao?: string[] | null
   } | null
   somenteLeitura?: boolean
 }) {
@@ -74,6 +82,11 @@ export default function ComprasConfigForm({
   const [limpeza, setLimpeza] = useState(config?.importados_limpeza || 'baixa_manual')
   const [modeloPlanilha, setModeloPlanilha] = useState(
     config?.planilha_pedido_modelo || 'hugin_padrao',
+  )
+  const classesAbcSelecionadas = new Set(
+    (config?.classes_abc_reposicao || []).filter((classe) =>
+      CLASSES_ABC_REPOSICAO.includes(classe as (typeof CLASSES_ABC_REPOSICAO)[number]),
+    ),
   )
   const [erro, setErro] = useState<string | null>(null)
   const [ok, setOk] = useState(false)
@@ -385,6 +398,25 @@ export default function ComprasConfigForm({
           />
           <span className="mt-1 block text-[11px] text-gray-500">De 15 a 480 minutos. O padrão é 120.</span>
         </label>
+      </div>
+      <div className={aba === 'reposicao' ? 'min-h-[16rem] space-y-4 p-5' : 'hidden'} role="tabpanel">
+        <input type="hidden" name="classes_abc_reposicao_enviado" value="1" />
+        <p className="text-xs text-gray-500">
+          Marque as classes que entram no planejamento de reposição. Sem nenhuma classe marcada,
+          nenhum SKU fica elegível.
+        </p>
+        {CLASSES_ABC_REPOSICAO.map((classe) => (
+          <label key={classe} className="flex items-center gap-2 text-sm text-gray-300">
+            <input
+              type="checkbox"
+              name="classes_abc_reposicao"
+              value={classe}
+              defaultChecked={classesAbcSelecionadas.has(classe)}
+              className="rounded border-[#ffffff30]"
+            />
+            Classe {classe}
+          </label>
+        ))}
       </div>
       </fieldset>
       <div className="px-5 pb-2">

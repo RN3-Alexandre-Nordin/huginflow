@@ -274,9 +274,64 @@ export const TEST_CATALOG: Record<string, TestCatalogEntry> = {
   'UI-DASH-01': {
     id: 'UI-DASH-01',
     area: 'Dashboard gestor',
-    expectativa: 'KPIs e filtros do gestor carregam dados reais.',
+    expectativa: 'A home gerencial carrega o dashboard associado ou o estado vazio homologado.',
     passos:
-      'Abre o cockpit, valida os quatro KPIs, as quatro métricas e alterna os períodos dia, semana e mês.',
+      'Abre /cockpit, recusa o dashboard legado do gestor e confirma personalizado com widgets ou vazio autorizado.',
+  },
+  'UI-DASH-02': {
+    id: 'UI-DASH-02',
+    area: 'Dashboard / home',
+    expectativa: 'O parâmetro dashboard=padrao é recusado e a home unificada continua acessível.',
+    passos: 'Abre /cockpit?dashboard=padrao, espera a recusa e volta à home personalizada ou vazia.',
+  },
+  'UI-DASH-03': {
+    id: 'UI-DASH-03',
+    area: 'Dashboard / cadastro',
+    expectativa: 'Dashboard novo, cópia de modelo e duplicação nascem inativos; modelos ficam imutáveis e separados.',
+    passos:
+      'Cria dashboard inativo, edita, abre a aba Modelos HuginFlow sem ações de empresa, copia e duplica conferindo Inativo.',
+  },
+  'UI-DASH-04': {
+    id: 'UI-DASH-04',
+    area: 'Dashboard / biblioteca KPI',
+    expectativa: 'A biblioteca pesquisa KPIs por módulo, código e descrição.',
+    passos: 'No cadastro, filtra Compras, recusa EST-01, encontra COM-04 por código e por descrição e depois EST-01 em Estoque.',
+  },
+  'UI-DASH-05': {
+    id: 'UI-DASH-05',
+    area: 'Dashboard / usuários',
+    expectativa: 'A pesquisa de usuários não pré-carrega, exige 3 caracteres e devolve no máximo 10 resultados.',
+    passos:
+      'Abre a aba Usuários de um dashboard ativo, confirma ausência de lista, pesquisa com 2 e com 3+ caracteres e limita a 10 opções.',
+  },
+  'UI-DASH-06': {
+    id: 'UI-DASH-06',
+    area: 'Dashboard / associações',
+    expectativa:
+      'Desassociação e troca de inicial pedem confirmação; o inicial fica verde e único por usuário.',
+    passos:
+      'Associa fixture efêmera, cancela e confirma remoção, define inicial, substitui o anterior e confere um único selo verde.',
+  },
+  'UI-DASH-07': {
+    id: 'UI-DASH-07',
+    area: 'Dashboard / exclusão',
+    expectativa: 'Só dashboard inativo pode ser excluído, com confirmação e remoção dos vínculos.',
+    passos:
+      'Bloqueia exclusão de ativo, cancela o diálogo do inativo, confirma a exclusão e verifica vínculos zerados.',
+  },
+  'UI-DASH-08': {
+    id: 'UI-DASH-08',
+    area: 'Dashboard / home',
+    expectativa: 'A home renderiza os formatos, respeita macro-filtros e faz uma chamada por provedor.',
+    passos:
+      'Associa fixture admin, abre o dashboard misto, confere card/lista/gráficos e o seletor; a unicidade por provedor fica nos testes unitários.',
+  },
+  'UI-DASH-09': {
+    id: 'UI-DASH-09',
+    area: 'Dashboard / segurança',
+    expectativa: 'Dashboard inativo, UUID alheio e operador sem RBAC não administram nem vazam outro tenant.',
+    passos:
+      'Inativa o fixture, recusa UUID inexistente e dashboard de outra empresa, e bloqueia operador na administração.',
   },
   'SCR-EMP-01': {
     id: 'SCR-EMP-01',
@@ -347,6 +402,21 @@ export const TEST_CATALOG: Record<string, TestCatalogEntry> = {
     expectativa: 'KPIs e séries do gestor refletem deltas determinísticos da operação.',
     passos:
       'Cria cards/conversas efêmeros e confirma deltas de ativos, vendas, gargalo, chats e buckets.',
+  },
+  'SCR-DASH-02': {
+    id: 'SCR-DASH-02',
+    area: 'Dashboard / unidade',
+    expectativa:
+      'Catálogo, home, cadastro, modelos, associações, macro-filtros, RBAC, addons e exclusão passam nos testes locais.',
+    passos:
+      'Executa src/lib/dashboard/*.test.mjs com strip-types e falha se qualquer asserção homologada quebrar.',
+  },
+  'SCR-DASH-03': {
+    id: 'SCR-DASH-03',
+    area: 'Dashboard / isolamento',
+    expectativa: 'Dashboards e associações respeitam empresa_id, RLS e o tenant de teste.',
+    passos:
+      'Autentica o admin de teste, lê só dash_configuracoes da empresa, recusa ID sentinela e limpa fixtures efêmeras.',
   },
   'UI-OMNI-DEPT': {
     id: 'UI-OMNI-DEPT',

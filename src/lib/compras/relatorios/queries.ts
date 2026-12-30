@@ -48,12 +48,25 @@ export async function runComprasReport(
   if (filters.caixa?.trim()) filtros.caixa = filters.caixa.trim()
   if (filters.tipo_divergencia) filtros.tipo_divergencia = filters.tipo_divergencia
 
-  const rpc = slug === 'divergencias-caixa' ? 'com_rpc_relatorio_divergencias_caixa' : 'com_rpc_relatorio'
-  const { data, error } = await client.rpc(rpc, {
-    p_empresa_id: empresaId,
-    p_slug: slug,
-    p_filtros: filtros,
-  })
+  const rpc =
+    slug === 'necessidade-compras'
+      ? 'com_rpc_necessidade_compras'
+      : slug === 'divergencias-caixa'
+        ? 'com_rpc_relatorio_divergencias_caixa'
+        : 'com_rpc_relatorio'
+  const { data, error } = await client.rpc(
+    rpc,
+    slug === 'necessidade-compras'
+      ? {
+          p_empresa_id: empresaId,
+          p_filtros: filtros,
+        }
+      : {
+          p_empresa_id: empresaId,
+          p_slug: slug,
+          p_filtros: filtros,
+        },
+  )
 
   if (error) {
     const message = error.message || 'Falha ao carregar o relatório.'
@@ -81,6 +94,63 @@ export async function runComprasReport(
     pageSize,
     offset,
   }
+}
+
+export async function runNecessidadePendencias(
+  empresaId: string,
+  skuId: string,
+  tipo: 'compras' | 'requisicoes',
+  filters: { limit?: number; offset?: number },
+  client: Sb,
+): Promise<{
+  rows: Record<string, unknown>[]
+  resumo?: Record<string, unknown>
+  error?: string
+  pageSize: number
+  offset: number
+}> {
+  const pageSize = Math.min(Math.max(filters.limit || PAGE_SIZE_DEFAULT, 1), PAGE_SIZE_MAX)
+  const offset = Math.max(filters.offset || 0, 0)
+  if (!skuId) {
+    return { rows: [], error: 'SKU não informado.', pageSize, offset }
+  }
+  const { data, error } = await client.rpc('com_rpc_necessidade_compras_pendencias', {
+    p_empresa_id: empresaId,
+    p_sku_id: skuId,
+    p_tipo: tipo,
+    p_filtros: { limit: pageSize, offset },
+  })
+  if (error) {
+    const message = error.message || 'Falha ao carregar as pendências.'
+    return { rows: [], error: message.replace(/^ACESSO_NEGADO:\s*/i, ''), pageSize, offset }
+  }
+  const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+  return {
+    rows: Array.isArray(payload.rows) ? (payload.rows as Record<string, unknown>[]) : [],
+    resumo:
+      payload.resumo && typeof payload.resumo === 'object'
+        ? (payload.resumo as Record<string, unknown>)
+        : undefined,
+    pageSize,
+    offset,
+  }
+}
+
+export async function runNecessidadeGeracaoDados(
+  empresaId: string,
+  skuIds: string[],
+  client: Sb,
+): Promise<{ data?: Record<string, unknown>; error?: string }> {
+  const ids = [...new Set(skuIds.filter(Boolean))].slice(0, 50)
+  if (!ids.length) return { error: 'Selecione ao menos um SKU.' }
+  const { data, error } = await client.rpc('com_rpc_necessidade_compras_dados_geracao', {
+    p_empresa_id: empresaId,
+    p_sku_ids: ids,
+  })
+  if (error) {
+    return { error: (error.message || 'Falha ao carregar os SKUs selecionados.').replace(/^ACESSO_NEGADO:\s*/i, '') }
+  }
+  return { data: data && typeof data === 'object' ? (data as Record<string, unknown>) : {} }
 }
 
 export type { ComprasReportFilterKey }

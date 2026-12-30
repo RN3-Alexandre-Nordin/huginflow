@@ -371,10 +371,10 @@ export async function atenderRequisicao(
     return { sucesso: false, mensagem: 'Requisição não encontrada.' }
   }
 
-  if (req.status !== 'aprovada' && req.status !== 'atendida_parcial') {
+  if (req.status !== 'aprovada' && req.status !== 'atendida_parcial' && req.status !== 'em_separacao') {
     return {
       sucesso: false,
-      mensagem: `A requisição está com status "${req.status}" e não pode ser atendida no momento (deve estar Aprovada ou Parcialmente Atendida).`,
+      mensagem: `A requisição está com status "${req.status}" e não pode ser atendida no momento (deve estar Aprovada, Em separação ou Parcialmente Atendida).`,
     }
   }
 

@@ -68,6 +68,40 @@ export async function criarRequisicaoAction(data: {
   return resultado
 }
 
+export async function atualizarObservacaoRequisicaoAction(
+  requisicaoId: string,
+  observacao: string
+) {
+  const me = await getMyProfile()
+  const isSuperAdmin = me?.role_global === 'superadmin'
+  const canEdit =
+    isSuperAdmin ||
+    hasPermission(me, 'estoque_requisicoes', 'edit') ||
+    hasPermission(me, 'estoque', 'edit')
+
+  if (!canEdit) {
+    return { error: 'Sem permissão para editar a observação desta requisição.' }
+  }
+
+  const empresaId = me?.empresa_id ?? ''
+  if (!empresaId || !me?.id) return { error: 'Empresa não identificada.' }
+
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('est_atualizar_observacao_requisicao', {
+    p_empresa_id: empresaId,
+    p_requisicao_id: requisicaoId,
+    p_observacao: observacao,
+  })
+
+  if (error || !data?.sucesso) {
+    return { error: data?.mensagem || error?.message || 'Falha ao salvar a observação.' }
+  }
+
+  revalidatePath(LIST_PATH)
+  revalidatePath(`${LIST_PATH}/${requisicaoId}`)
+  return { sucesso: true, observacao: data.observacao ?? observacao }
+}
+
 export async function transicionarStatusRequisicaoAction(
   requisicaoId: string,
   novoStatus: 'pendente_aprovacao' | 'aprovada' | 'rejeitada' | 'cancelada'
@@ -92,6 +126,121 @@ export async function transicionarStatusRequisicaoAction(
   revalidatePath(`${LIST_PATH}/${requisicaoId}`)
 
   return { sucesso: true, novoStatus: transicao.status || novoStatus }
+}
+
+export async function retornarAprovacaoRequisicaoAction(requisicaoId: string, motivo: string) {
+  const me = await getMyProfile()
+  const isSuperAdmin = me?.role_global === 'superadmin'
+  const canEdit =
+    isSuperAdmin ||
+    hasPermission(me, 'estoque_requisicoes', 'edit') ||
+    hasPermission(me, 'estoque', 'edit')
+
+  if (!canEdit) {
+    return { error: 'Sem permissão para retornar esta requisição à aprovação.' }
+  }
+
+  const motivoLimpo = motivo.trim()
+  if (!motivoLimpo) {
+    return { error: 'Informe o motivo para retornar a requisição à aprovação.' }
+  }
+
+  const empresaId = me?.empresa_id ?? ''
+  if (!empresaId || !me?.id) return { error: 'Empresa não identificada.' }
+
+  const supabase = await createClient()
+  const { data: transicao, error } = await supabase.rpc('est_transicionar_requisicao', {
+    p_empresa_id: empresaId,
+    p_requisicao_id: requisicaoId,
+    p_intencao: 'retornar_aprovacao',
+    p_motivo: motivoLimpo,
+  })
+
+  if (error || !transicao?.sucesso) {
+    return { error: transicao?.mensagem || error?.message || 'Falha ao retornar a aprovação.' }
+  }
+
+  revalidatePath(LIST_PATH)
+  revalidatePath(APROVACAO_PATH)
+  revalidatePath(`${LIST_PATH}/${requisicaoId}`)
+
+  return { sucesso: true, novoStatus: transicao.status || 'pendente_aprovacao' }
+}
+
+export async function desfazerSeparacaoRequisicaoAction(requisicaoId: string, motivo: string) {
+  const me = await getMyProfile()
+  const isSuperAdmin = me?.role_global === 'superadmin'
+
+  const canAtender =
+    isSuperAdmin ||
+    hasPermission(me, 'estoque_atendimento', 'create') ||
+    hasPermission(me, 'estoque_atendimento', 'edit') ||
+    hasPermission(me, 'estoque', 'edit')
+
+  if (!canAtender) {
+    return { error: 'Sem permissão para desfazer a separação desta requisição.' }
+  }
+
+  const motivoLimpo = motivo.trim()
+  if (!motivoLimpo) {
+    return { error: 'Informe o motivo para desfazer a separação.' }
+  }
+
+  const empresaId = me?.empresa_id ?? ''
+  if (!empresaId || !me?.id) return { error: 'Empresa não identificada.' }
+
+  const supabase = await createClient()
+  const { data: transicao, error } = await supabase.rpc('est_transicionar_requisicao', {
+    p_empresa_id: empresaId,
+    p_requisicao_id: requisicaoId,
+    p_intencao: 'desfazer_separacao',
+    p_motivo: motivoLimpo,
+  })
+
+  if (error || !transicao?.sucesso) {
+    return { error: transicao?.mensagem || error?.message || 'Falha ao desfazer a separação.' }
+  }
+
+  revalidatePath(LIST_PATH)
+  revalidatePath(`${LIST_PATH}/${requisicaoId}`)
+  revalidatePath('/cockpit/estoque')
+
+  return { sucesso: true, novoStatus: transicao.status }
+}
+
+export async function iniciarSeparacaoRequisicaoAction(requisicaoId: string) {
+  const me = await getMyProfile()
+  const isSuperAdmin = me?.role_global === 'superadmin'
+
+  const canAtender =
+    isSuperAdmin ||
+    hasPermission(me, 'estoque_atendimento', 'create') ||
+    hasPermission(me, 'estoque_atendimento', 'edit') ||
+    hasPermission(me, 'estoque', 'edit')
+
+  if (!canAtender) {
+    return { error: 'Sem permissão para iniciar a separação desta requisição.' }
+  }
+
+  const empresaId = me?.empresa_id ?? ''
+  if (!empresaId || !me?.id) return { error: 'Empresa não identificada.' }
+
+  const supabase = await createClient()
+  const { data: transicao, error } = await supabase.rpc('est_transicionar_requisicao', {
+    p_empresa_id: empresaId,
+    p_requisicao_id: requisicaoId,
+    p_intencao: 'iniciar_separacao',
+  })
+
+  if (error || !transicao?.sucesso) {
+    return { error: transicao?.mensagem || error?.message || 'Falha ao iniciar a separação.' }
+  }
+
+  revalidatePath(LIST_PATH)
+  revalidatePath(`${LIST_PATH}/${requisicaoId}`)
+  revalidatePath('/cockpit/estoque')
+
+  return { sucesso: true, novoStatus: transicao.status || 'em_separacao', idempotente: Boolean(transicao.idempotente) }
 }
 
 export async function atenderRequisicaoAction(

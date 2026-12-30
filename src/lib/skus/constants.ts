@@ -46,6 +46,47 @@ export const SKU_FORM_SECTIONS = [
 
 export type SkuFormSectionId = (typeof SKU_FORM_SECTIONS)[number]['id']
 
+export const SKU_CLASSES_ABC = [
+  { value: '', label: 'Não classificado' },
+  { value: 'A', label: 'A' },
+  { value: 'B', label: 'B' },
+  { value: 'C', label: 'C' },
+] as const
+
+export type SkuClasseAbc = 'A' | 'B' | 'C'
+
+export const ERRO_CLASSE_ABC_INVALIDA =
+  'Classificação ABC inválida. Use A, B, C ou deixe sem classificação.'
+
+export function parseClasseAbc(
+  raw: unknown,
+): { ok: true; value: SkuClasseAbc | null } | { ok: false; error: string } {
+  if (raw == null) return { ok: true, value: null }
+  const s = String(raw).trim().toUpperCase()
+  if (!s) return { ok: true, value: null }
+  if (s === 'A' || s === 'B' || s === 'C') return { ok: true, value: s }
+  return { ok: false, error: ERRO_CLASSE_ABC_INVALIDA }
+}
+
+/** Campo ausente = payload legado. Presente e vazio = remover classificação. */
+export function parseClasseAbcFromForm(
+  formData: FormData,
+):
+  | { presente: false }
+  | { presente: true; value: SkuClasseAbc | null }
+  | { presente: true; error: string } {
+  if (!formData.has('classe_abc')) return { presente: false }
+  const parsed = parseClasseAbc(formData.get('classe_abc'))
+  if (!parsed.ok) return { presente: true, error: parsed.error }
+  return { presente: true, value: parsed.value }
+}
+
+function classeAbcPayloadFromForm(formData: FormData): { classe_abc?: SkuClasseAbc | null } {
+  const classe = parseClasseAbcFromForm(formData)
+  if (!classe.presente || 'error' in classe) return {}
+  return { classe_abc: classe.value }
+}
+
 export type SkuRecord = {
   id?: string
   codigo: string
@@ -70,6 +111,7 @@ export type SkuRecord = {
   estoque_minimo?: number | string | null
   estoque_maximo?: number | string | null
   lead_time_dias?: number | string | null
+  classe_abc?: SkuClasseAbc | null
   fornecedor_padrao_id?: string | null
   local_padrao_id?: string | null
   ncm?: string | null
@@ -165,6 +207,7 @@ export function skuPayloadFromForm(formData: FormData) {
     estoque_minimo: num(formData, 'estoque_minimo'),
     estoque_maximo: num(formData, 'estoque_maximo'),
     lead_time_dias: int(formData, 'lead_time_dias'),
+    ...classeAbcPayloadFromForm(formData),
     fornecedor_padrao_id: str(formData, 'fornecedor_padrao_id'),
     local_padrao_id: str(formData, 'local_padrao_id'),
     ncm: str(formData, 'ncm'),
