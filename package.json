@@ -1,6 +1,6 @@
 {
   "name": "huginflow",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "scripts": {
     "dev": "node --experimental-strip-types scripts/assert-supabase-env.ts --require-dev && cross-env NODE_ENV=development next dev --webpack",

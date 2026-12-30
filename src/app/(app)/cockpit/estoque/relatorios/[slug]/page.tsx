@@ -8,7 +8,24 @@ import ReportExportBar from '@/components/estoque/relatorios/ReportExportBar'
 import { getMyProfile } from '@/app/(app)/cockpit/actions'
 import { hasPermission } from '@/utils/permissions'
 import { createClient } from '@/utils/supabase/server'
-import { getReportBySlug } from '@/lib/estoque/relatorios/catalog'
+import { getReportBySlug, isRequisicoesReportSlug } from '@/lib/estoque/relatorios/catalog'
+
+function hojeISODateLocal(): string {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function isoDateMinusDays(days: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - days)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
 import { PAGE_SIZE_DEFAULT, runEstoqueReport } from '@/lib/estoque/relatorios/queries'
 import { formatReportCell, formatReportResumo } from '@/lib/estoque/relatorios/format'
 
@@ -71,10 +88,18 @@ export default async function EstoqueRelatorioSlugPage(props: {
 
   const pageSize = PAGE_SIZE_DEFAULT
   const offset = Math.max(Number(get('offset') || '0') || 0, 0)
+  const exigeConsultaExplicita = isRequisicoesReportSlug(slug)
+  const consultou = get('consultar') === '1'
+  const aguardandoFiltros = exigeConsultaExplicita && !consultou
+
+  const usaPeriodoPadraoBaixas = slug === 'baixas-por-requisitante'
+  const dataInicio =
+    get('data_inicio') || (usaPeriodoPadraoBaixas ? isoDateMinusDays(30) : '')
+  const dataFim = get('data_fim') || (usaPeriodoPadraoBaixas ? hojeISODateLocal() : '')
 
   const filters = {
-    data_inicio: get('data_inicio') || undefined,
-    data_fim: get('data_fim') || undefined,
+    data_inicio: dataInicio || undefined,
+    data_fim: dataFim || undefined,
     local_id: get('local_id') || undefined,
     sku_codigo: get('sku_codigo') || undefined,
     familia_id: get('familia_id') || undefined,
@@ -90,40 +115,61 @@ export default async function EstoqueRelatorioSlugPage(props: {
     status_remessa: get('status_remessa') || undefined,
     sinal_ajuste: get('sinal_ajuste') || undefined,
     status_validade: get('status_validade') || undefined,
+    numero_req: get('numero_req') || undefined,
+    requisitante: get('requisitante') || undefined,
     limit: pageSize,
     offset,
   }
 
   const supabase = await createClient()
+  const precisaLocais = def.filters.includes('local')
+  const precisaFamilias = def.filters.includes('familia')
+  const precisaTerceiros = def.filters.includes('terceiro')
 
   const [locaisRes, familiasRes, terceirosRes, report] = await Promise.all([
-    supabase
-      .from('cad_locais_estoque')
-      .select('id, codigo, nome')
-      .eq('empresa_id', empresaId)
-      .eq('ativo', true)
-      .order('codigo'),
-    supabase
-      .from('cad_sku_familias')
-      .select('id, codigo, nome')
-      .eq('empresa_id', empresaId)
-      .eq('ativo', true)
-      .order('ordem')
-      .order('nome'),
-    supabase
-      .from('crm_leads')
-      .select('id, nome')
-      .eq('empresa_id', empresaId)
-      .eq('ativo', true)
-      .order('nome')
-      .limit(300),
-    runEstoqueReport(slug, empresaId, filters, supabase),
-  ])
+    precisaLocais
+      ? supabase
+          .from('cad_locais_estoque')
+          .select('id, codigo, nome')
+          .eq('empresa_id', empresaId)
+          .eq('ativo', true)
+          .order('codigo')
+      : Promise.resolve({ data: [] as Array<{ id: string; codigo: string; nome: string }> }),
+    precisaFamilias
+      ? supabase
+          .from('cad_sku_familias')
+          .select('id, codigo, nome')
+          .eq('empresa_id', empresaId)
+          .eq('ativo', true)
+          .order('ordem')
+          .order('nome')
+      : Promise.resolve({ data: [] as Array<{ id: string; codigo: string; nome: string }> }),
+    precisaTerceiros
+      ? supabase
+          .from('crm_leads')
+          .select('id, nome')
+          .eq('empresa_id', empresaId)
+          .eq('ativo', true)
+          .order('nome')
+          .limit(300)
+      : Promise.resolve({ data: [] as Array<{ id: string; nome: string | null }> }),
+    aguardandoFiltros
+      ? Promise.resolve<Awaited<ReturnType<typeof runEstoqueReport>>>({
+          rows: [] as Record<string, unknown>[],
+          pageSize,
+          offset,
+        })
+      : runEstoqueReport(slug, empresaId, filters, supabase),
+      ])
 
   const Icon = def.icon
   const values: Record<string, string> = {}
   for (const [k, v] of Object.entries(sp)) {
     if (typeof v === 'string') values[k] = v
+  }
+  if (usaPeriodoPadraoBaixas) {
+    if (!values.data_inicio) values.data_inicio = dataInicio
+    if (!values.data_fim) values.data_fim = dataFim
   }
 
   const displayRows = report.rows.map((row) => {
@@ -159,12 +205,14 @@ export default async function EstoqueRelatorioSlugPage(props: {
           </h1>
           <p className="mt-0.5 text-xs text-gray-400">{def.description}</p>
         </div>
-        <ReportExportBar
-          title={def.title}
-          columns={def.columns}
-          rows={displayRows}
-          fileBase={`estoque_${slug}`}
-        />
+        {(!exigeConsultaExplicita || displayRows.length > 0) && (
+          <ReportExportBar
+            title={def.title}
+            columns={def.columns}
+            rows={displayRows}
+            fileBase={`estoque_${slug}`}
+          />
+        )}
       </div>
 
       <ReportFiltersForm
@@ -188,105 +236,129 @@ export default async function EstoqueRelatorioSlugPage(props: {
           id: t.id,
           label: t.nome || t.id,
         }))}
+        requireExplicitQuery={exigeConsultaExplicita}
       />
 
-      {report.resumo && (
-        <div className="flex flex-wrap gap-3 text-xs text-gray-300">
-          {Object.entries(report.resumo).map(([k, v]) => (
-            <span
-              key={k}
-              className="rounded-lg border border-[#ffffff10] bg-[#0A0A0A] px-3 py-1.5"
-            >
-              <span className="text-gray-500">{k}: </span>
-              <span className="font-semibold text-white">{formatReportResumo(k, v)}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {report.error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-          {report.error}
-        </div>
-      )}
-
-      <div className="overflow-x-auto rounded-2xl border border-[#ffffff0a] bg-[#111111]">
-        <table className="w-full min-w-[640px] text-left text-xs">
-          <thead className="border-b border-[#ffffff08] bg-[#0A0A0A] text-[10px] uppercase tracking-wider text-gray-500">
-            <tr>
-              {def.columns.map((c) => (
-                <th key={c.key} className="px-3 py-3 whitespace-nowrap">
-                  {c.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#ffffff06]">
-            {displayRows.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={def.columns.length}
-                  className="px-4 py-10 text-center text-gray-500"
+      {aguardandoFiltros ? (
+        <p className="rounded-2xl border border-[#ffffff0a] bg-[#111111] px-4 py-10 text-center text-xs text-gray-500">
+          Informe os filtros para consultar
+        </p>
+      ) : (
+        <>
+          {report.resumo && (
+            <div className="flex flex-wrap gap-3 text-xs text-gray-300">
+              {Object.entries(report.resumo).map(([k, v]) => (
+                <span
+                  key={k}
+                  className="rounded-lg border border-[#ffffff10] bg-[#0A0A0A] px-3 py-1.5"
                 >
-                  Nenhum dado para os filtros informados.
-                </td>
-              </tr>
-            ) : (
-              displayRows.map((row, i) => (
-                <tr key={i} className="hover:bg-[#ffffff04]">
+                  <span className="text-gray-500">{k}: </span>
+                  <span className="font-semibold text-white">{formatReportResumo(k, v)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {report.error && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+              {report.error}
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-2xl border border-[#ffffff0a] bg-[#111111]">
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead className="border-b border-[#ffffff08] bg-[#0A0A0A] text-[10px] uppercase tracking-wider text-gray-500">
+                <tr>
                   {def.columns.map((c) => (
-                    <td
-                      key={c.key}
-                      className={`px-3 py-2.5 whitespace-nowrap ${
-                        c.format === 'money' ? 'font-mono text-emerald-200/90' : 'text-gray-200'
-                      }`}
-                    >
-                      {String(row[c.key] ?? '')}
-                    </td>
+                    <th key={c.key} className="px-3 py-3 whitespace-nowrap">
+                      {c.label}
+                    </th>
                   ))}
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {totalCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-gray-400">
-          <span>
-            {fromRow}–{toRow} de {totalCount}
-          </span>
-          <div className="flex gap-2">
-            {hasPrev ? (
-              <Link
-                href={buildPageHref(slug, values, Math.max(0, offset - pageSize))}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff15] px-3 py-2 text-gray-200 hover:bg-[#ffffff08]"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                Anterior
-              </Link>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff08] px-3 py-2 opacity-40">
-                <ChevronLeft className="h-3.5 w-3.5" />
-                Anterior
-              </span>
-            )}
-            {hasNext ? (
-              <Link
-                href={buildPageHref(slug, values, offset + pageSize)}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff15] px-3 py-2 text-gray-200 hover:bg-[#ffffff08]"
-              >
-                Próxima
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Link>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff08] px-3 py-2 opacity-40">
-                Próxima
-                <ChevronRight className="h-3.5 w-3.5" />
-              </span>
-            )}
+              </thead>
+              <tbody className="divide-y divide-[#ffffff06]">
+                {displayRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={def.columns.length}
+                      className="px-4 py-10 text-center text-gray-500"
+                    >
+                      Nenhum dado para os filtros informados.
+                    </td>
+                  </tr>
+                ) : (
+                  displayRows.map((row, i) => {
+                    const requisicaoId =
+                      typeof report.rows[i]?.requisicao_id === 'string'
+                        ? String(report.rows[i].requisicao_id)
+                        : ''
+                    return (
+                      <tr key={i} className="hover:bg-[#ffffff04]">
+                        {def.columns.map((c) => (
+                          <td
+                            key={c.key}
+                            className={`px-3 py-2.5 whitespace-nowrap ${
+                              c.format === 'money' ? 'font-mono text-emerald-200/90' : 'text-gray-200'
+                            }`}
+                          >
+                            {c.key === 'numero' && requisicaoId ? (
+                              <Link
+                                href={`/cockpit/estoque/requisicoes/${requisicaoId}`}
+                                className="text-[#2BAADF] hover:underline"
+                              >
+                                {String(row[c.key] ?? '')}
+                              </Link>
+                            ) : (
+                              String(row[c.key] ?? '')
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
-        </div>
+
+          {totalCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-gray-400">
+              <span>
+                {fromRow}–{toRow} de {totalCount}
+              </span>
+              <div className="flex gap-2">
+                {hasPrev ? (
+                  <Link
+                    href={buildPageHref(slug, values, Math.max(0, offset - pageSize))}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff15] px-3 py-2 text-gray-200 hover:bg-[#ffffff08]"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Anterior
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff08] px-3 py-2 opacity-40">
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Anterior
+                  </span>
+                )}
+                {hasNext ? (
+                  <Link
+                    href={buildPageHref(slug, values, offset + pageSize)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff15] px-3 py-2 text-gray-200 hover:bg-[#ffffff08]"
+                  >
+                    Próxima
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-[#ffffff08] px-3 py-2 opacity-40">
+                    Próxima
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   )

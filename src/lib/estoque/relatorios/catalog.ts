@@ -12,6 +12,9 @@ import {
   Timer,
   SlidersHorizontal,
   CalendarClock,
+  ClipboardList,
+  PackageSearch,
+  UserCheck,
 } from 'lucide-react'
 
 export type ReportFilterKey =
@@ -29,6 +32,9 @@ export type ReportFilterKey =
   | 'status_remessa'
   | 'sinal_ajuste'
   | 'status_validade'
+  | 'status_req_todos'
+  | 'numero_req'
+  | 'requisitante'
 
 export type ReportDef = {
   slug: string
@@ -250,6 +256,59 @@ export const ESTOQUE_REPORTS: ReportDef[] = [
       { key: 'status_validade', label: 'Status' },
     ],
   },
+  {
+    slug: 'requisicoes-por-status',
+    title: 'Requisições por status',
+    description: 'Itens de requisição com pedido, baixa e pendência',
+    wave: 1,
+    icon: ClipboardList,
+    filters: ['periodo', 'status_req_todos', 'numero_req', 'requisitante', 'sku_codigo', 'familia'],
+    columns: [
+      { key: 'numero', label: 'Nº' },
+      { key: 'data_requisicao', label: 'Data' },
+      { key: 'requisitante', label: 'Requisitante' },
+      { key: 'status_requisicao', label: 'Status' },
+      { key: 'sku_codigo', label: 'SKU' },
+      { key: 'sku_nome', label: 'Descrição' },
+      { key: 'unidade', label: 'Unidade' },
+      { key: 'quantidade_pedida', label: 'Pedida', format: 'number' },
+      { key: 'quantidade_baixada', label: 'Baixada', format: 'number' },
+      { key: 'quantidade_pendente', label: 'Pendente', format: 'number' },
+      { key: 'status_item', label: 'Status item' },
+    ],
+  },
+  {
+    slug: 'pendencias-requisicoes-sku',
+    title: 'Pendências de atendimento por SKU',
+    description: 'Demanda em aberto agrupada por SKU e unidade',
+    wave: 1,
+    icon: PackageSearch,
+    filters: ['sku_codigo', 'familia', 'requisitante'],
+    columns: [
+      { key: 'sku_codigo', label: 'SKU' },
+      { key: 'sku_nome', label: 'Descrição' },
+      { key: 'familia', label: 'Família' },
+      { key: 'unidade', label: 'Unidade' },
+      { key: 'requisicoes_abertas', label: 'Requisições', format: 'number' },
+      { key: 'quantidade_pendente', label: 'Pendente', format: 'number' },
+    ],
+  },
+  {
+    slug: 'baixas-por-requisitante',
+    title: 'Baixas por requisitante',
+    description: 'Saídas efetivas de requisição no período do movimento',
+    wave: 1,
+    icon: UserCheck,
+    filters: ['periodo', 'requisitante', 'sku_codigo', 'familia'],
+    columns: [
+      { key: 'requisitante', label: 'Requisitante' },
+      { key: 'sku_codigo', label: 'SKU' },
+      { key: 'sku_nome', label: 'Descrição' },
+      { key: 'unidade', label: 'Unidade' },
+      { key: 'requisicoes_atendidas', label: 'Requisições', format: 'number' },
+      { key: 'quantidade_baixada', label: 'Baixada', format: 'number' },
+    ],
+  },
 ]
 
 export function getReportBySlug(slug: string): ReportDef | undefined {
@@ -272,7 +331,19 @@ export type ReportFiltersInput = {
   status_remessa?: string
   sinal_ajuste?: string
   status_validade?: string
+  numero_req?: string
+  requisitante?: string
   /** page size (default 50, max 200) — agregado no Postgres via est_rpc_relatorio */
   limit?: number
   offset?: number
+}
+
+export const REQUISICOES_REPORT_SLUGS = [
+  'requisicoes-por-status',
+  'pendencias-requisicoes-sku',
+  'baixas-por-requisitante',
+] as const
+
+export function isRequisicoesReportSlug(slug: string): boolean {
+  return (REQUISICOES_REPORT_SLUGS as readonly string[]).includes(slug)
 }

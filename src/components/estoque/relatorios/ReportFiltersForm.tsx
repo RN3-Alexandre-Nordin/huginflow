@@ -12,6 +12,8 @@ type Props = {
   locais: Opt[]
   familias: Opt[]
   terceiros?: Opt[]
+  /** REQ-02: consulta só após Filtrar; hidden `consultar=1` no GET. */
+  requireExplicitQuery?: boolean
 }
 
 export default function ReportFiltersForm({
@@ -21,6 +23,7 @@ export default function ReportFiltersForm({
   locais,
   familias,
   terceiros = [],
+  requireExplicitQuery = false,
 }: Props) {
   const has = (k: string) => filterKeys.includes(k)
   // Remonta inputs ao limpar/aplicar (defaultValue não atualiza sozinho)
@@ -37,6 +40,7 @@ export default function ReportFiltersForm({
       action={`/cockpit/estoque/relatorios/${slug}`}
       className="rounded-2xl border border-[#ffffff0a] bg-[#111111] p-4 space-y-3"
     >
+      {requireExplicitQuery && <input type="hidden" name="consultar" value="1" />}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {has('periodo') && (
           <>
@@ -146,6 +150,48 @@ export default function ReportFiltersForm({
             </select>
           </label>
         )}
+        {has('status_req_todos') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Status requisição
+            <select
+              name="status_req"
+              defaultValue={values.status_req || ''}
+              className={`${inputCls} mt-1`}
+            >
+              <option value="">Todos</option>
+              <option value="rascunho">Rascunho</option>
+              <option value="pendente_aprovacao">Pendente aprovação</option>
+              <option value="aprovada">Aprovada</option>
+              <option value="em_separacao">Em separação</option>
+              <option value="atendida_parcial">Atendida parcial</option>
+              <option value="atendida_total">Atendida total</option>
+              <option value="rejeitada">Rejeitada</option>
+              <option value="cancelada">Cancelada</option>
+            </select>
+          </label>
+        )}
+        {has('numero_req') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Número da requisição
+            <input
+              name="numero_req"
+              defaultValue={values.numero_req || ''}
+              placeholder="Ex.: REQ-0001"
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+        )}
+        {has('requisitante') && (
+          <label className="block text-[10px] uppercase tracking-wider text-gray-500">
+            Requisitante
+            <input
+              name="requisitante"
+              defaultValue={values.requisitante || ''}
+              placeholder="Nome do requisitante"
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+        )}
         {has('origem_req') && (
           <label className="block text-[10px] uppercase tracking-wider text-gray-500">
             Origem req.
@@ -252,7 +298,7 @@ export default function ReportFiltersForm({
           type="submit"
           className="rounded-xl bg-[#2BAADF] px-4 py-2 text-xs font-semibold text-white"
         >
-          Aplicar filtros
+          {requireExplicitQuery ? 'Filtrar' : 'Aplicar filtros'}
         </button>
         <Link
           href={`/cockpit/estoque/relatorios/${slug}`}
